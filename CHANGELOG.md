@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.12.1 — 2026-12-02
+
+- Declare GuardLMS for Moodle stable. Requires Moodle 3.9 or later and includes no database migrations.
+- Avoid a PHP 8.5 deprecation when sending optional server error reports.
+
 ## 1.12.0
 
 - Forward bounded enrolment-method enablement/usage and configured external executable metadata for reviewed CVE prerequisites, without exposing paths or personal records.
