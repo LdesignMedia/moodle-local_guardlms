@@ -25,7 +25,6 @@
 
 namespace local_guardlms\local;
 
-
 /**
  * Parses metadata without executing dependency PHP or resolving version constraints.
  *
