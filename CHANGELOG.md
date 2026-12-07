@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.13.0 — Unreleased
+
+- Report aggregate Moodle LTI proxy registrations awaiting review and configured tool types with explicit name or email sharing settings.
+
 ## 1.12.1 — 2026-12-02
 
 - Declare GuardLMS for Moodle stable. Requires Moodle 3.9 or later and includes no database migrations.

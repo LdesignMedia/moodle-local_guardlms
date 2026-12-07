@@ -33,7 +33,14 @@ endpoint, authenticated with the site's push key:
 Plugin versions are reported with the raw values exactly as Moodle records them,
 because GuardLMS matches CVEs on the component name and version.
 
-### Available updates
+#The optional `security_config.lti.observation` includes the pending proxy registration
+count and the numbers of configured non-proxy tool types with name or email sharing
+set to Always. A single tool can appear in both totals. These are configuration
+observations. Activity-level choices, actual launches and data transfers are
+unassessed. An unsupported or failed read omits the counts. No tool URLs, names,
+user identities, launch records or credentials are included in this observation.
+
+## Available updates
 
 Update information comes from Moodle's own update checker, so it is the same
 list an admin sees under Site administration > Plugins > Plugins overview,
