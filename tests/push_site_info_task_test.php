@@ -62,13 +62,36 @@ final class push_site_info_task_test extends \advanced_testcase {
             'received_siteurl' => 'https://internal.example.com',
         ]));
 
-        \curl::mock_response(json_encode(['message' => 'ok']));
+        \curl::mock_response(json_encode(['data' => ['stale' => false]]));
 
         $output = $this->execute_task();
 
         $this->assertStringContainsString('GuardLMS push succeeded (HTTP 200).', $output);
         $this->assertSame('200', get_config('local_guardlms', 'lastpushstatus'));
         $this->assertNull(\local_guardlms\local\connect_manager::site_url_mismatch());
+    }
+
+    /**
+     * A stale inventory gets HTTP 200 but does not replace the stored snapshot.
+     */
+    public function test_stale_push_preserves_last_success(): void {
+        global $CFG;
+
+        $this->resetAfterTest();
+        require_once($CFG->libdir . '/filelib.php');
+        set_config('apikey', 'push-key-from-connect', 'local_guardlms');
+        set_config('lastpush', 123, 'local_guardlms');
+        set_config('lastpushstatus', 201, 'local_guardlms');
+        \curl::mock_response(json_encode(['data' => ['stale' => true, 'components_upserted' => 0]]));
+
+        try {
+            \local_guardlms\local\pusher::push();
+            $this->fail('A discarded snapshot must not report success.');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('error:pushstale', $e->errorcode);
+        }
+        $this->assertSame('123', get_config('local_guardlms', 'lastpush'));
+        $this->assertSame('201', get_config('local_guardlms', 'lastpushstatus'));
     }
 
     /**

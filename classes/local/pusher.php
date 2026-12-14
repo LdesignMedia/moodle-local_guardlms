@@ -99,6 +99,14 @@ class pusher {
             throw new \moodle_exception('error:pushhttp', 'local_guardlms', '', $httpcode, $response);
         }
 
+        // A newer inventory can supersede this push even when authentication succeeded.
+        $receipt = json_decode((string) $response, true);
+        if (($receipt['data']['stale'] ?? null) === true) {
+            connect_manager::note_auth_accepted();
+            connect_manager::clear_site_url_mismatch();
+            throw new \moodle_exception('error:pushstale', 'local_guardlms');
+        }
+
         set_config('lastpush', time(), 'local_guardlms');
         set_config('lastpushstatus', $httpcode, 'local_guardlms');
         connect_manager::clear_site_url_mismatch();
