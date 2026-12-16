@@ -55,6 +55,7 @@ $string['error:notconfigured'] = 'GuardLMS is not connected yet. Use the Connect
 $string['error:pushfailed'] = 'The push to GuardLMS failed: {$a}';
 $string['error:pushhttp'] = 'GuardLMS rejected the push with HTTP status {$a}.';
 $string['error:pushrejected'] = 'GuardLMS no longer accepts this site\'s connection key (HTTP {$a}). The key was revoked, or the website it belonged to was removed from the GuardLMS dashboard. Reconnect this site from the GuardLMS settings page to issue a new key.';
+$string['error:pushstale'] = 'GuardLMS already has a newer inventory. Check the server clock and retry.';
 $string['error:sdkrefreshfailed'] = 'Could not refresh the real-time monitoring settings: {$a}';
 $string['error:siteurlmismatch'] = 'GuardLMS expects {$a->expected_siteurl}, but this push reported {$a->received_siteurl}. Check that Moodle uses the same site address in browser requests and scheduled tasks. For the same installation, correct Moodle\'s site address or set Site URL override in Advanced settings to the registered address. If this is a different or cloned site, reconnect it using its own address. Reconnecting alone will not fix different browser and scheduled-task addresses.';
 $string['onboarding:createaccount'] = 'Create a free account';
