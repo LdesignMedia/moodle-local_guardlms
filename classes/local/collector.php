@@ -190,7 +190,10 @@ class collector {
         $payload['external_probe'] = external_probe::collect();
         $payload['config'] = self::config_info();
         $payload['securitychecks'] = security_report::collect();
-        $payload['security_config'] = ['hardening' => hardening_report::collect()];
+        $payload['security_config'] = [
+            'hardening' => hardening_report::collect(),
+            'lti' => ['observation' => lti_report::collect()],
+        ];
 
         return $payload;
     }

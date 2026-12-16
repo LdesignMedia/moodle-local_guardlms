@@ -29,6 +29,34 @@ use local_guardlms\local\collector;
  */
 final class collector_test extends \advanced_testcase {
     /**
+     * Only configured non-proxy tool types with explicit Always values count.
+     */
+    public function test_lti_registration_and_sharing_counts(): void {
+        global $DB;
+        $this->resetAfterTest();
+
+        $proxy = ['name' => 'Private provider', 'capabilityoffered' => '', 'serviceoffered' => '',
+            'createdby' => 2, 'timecreated' => time(), 'timemodified' => time(), 'secret' => 'fixture-only'];
+        $pending = $DB->insert_record('lti_tool_proxies', $proxy + ['state' => 2]);
+        $DB->insert_record('lti_tool_proxies', $proxy + ['state' => 3]);
+        $type = ['name' => 'Private tool', 'baseurl' => 'https://private.example.org/tool', 'tooldomain' => 'private.example.org',
+            'course' => 1, 'createdby' => 2, 'ltiversion' => '1.3.0', 'timecreated' => time(), 'timemodified' => time()];
+        foreach ([[1, null, 1, 0], [1, null, 2, 1], [2, null, 1, 1], [1, $pending, 1, 1]] as $row) {
+            [$state, $proxyid, $name, $email] = $row;
+            $id = $DB->insert_record('lti_types', $type + ['state' => $state, 'toolproxyid' => $proxyid]);
+            foreach (['sendname' => $name, 'sendemailaddr' => $email] as $setting => $value) {
+                $DB->insert_record('lti_types_config', ['typeid' => $id, 'name' => $setting, 'value' => (string)$value]);
+            }
+        }
+
+        $observation = collector::build_payload()['security_config']['lti']['observation'];
+        $this->assertIsInt($observation['observed_at']);
+        unset($observation['observed_at']);
+        $this->assertSame(['version' => 1, 'status' => 'observed', 'pending_tool_proxies' => 1,
+            'name_always_tools' => 1, 'email_always_tools' => 1], $observation);
+    }
+
+    /**
      * The built payload reports the configured site URL override as its siteurl.
      */
     public function test_build_payload_reports_override_siteurl(): void {
