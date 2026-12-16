@@ -4,6 +4,10 @@
 
 - Report aggregate Moodle LTI proxy registrations awaiting review and configured tool types with explicit name or email sharing settings.
 
+## 1.12.2 — 2026-12-15
+
+- Preserve the last successful inventory time and HTTP status when GuardLMS ignores an older snapshot. The push now reports that a newer inventory is already stored.
+
 ## 1.12.1 — 2026-12-02
 
 - Declare GuardLMS for Moodle stable. Requires Moodle 3.9 or later and includes no database migrations.
