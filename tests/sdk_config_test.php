@@ -431,7 +431,7 @@ final class sdk_config_test extends \advanced_testcase {
         require($CFG->dirroot . '/local/guardlms/version.php');
 
         $this->assertSame($plugin->release, sdk_config::PLUGIN_RELEASE);
-        $this->assertSame(2026121600, $plugin->version);
+        $this->assertSame(2026121800, $plugin->version);
         $this->assertSame(MATURITY_STABLE, $plugin->maturity);
         $this->assertSame(
             2020061500,

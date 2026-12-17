@@ -221,9 +221,9 @@ class head_injector {
             return '';
         }
 
-        // HTTPS only. The SDK is third-party JavaScript executing on every page
-        // of the site; served over http it is trivially replaceable in transit.
-        if (strncasecmp($url, 'https://', 8) !== 0) {
+        // Pin the complete HTTPS origin, including the boundary before the path.
+        $prefix = config::DEFAULT_BASEURL . '/';
+        if (strncasecmp($url, $prefix, strlen($prefix)) !== 0 || $url !== sdk_config::script_url()) {
             return '';
         }
 

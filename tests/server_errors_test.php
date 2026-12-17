@@ -126,31 +126,43 @@ final class server_errors_test extends \advanced_testcase {
         $event = $reporter->batches[0][0];
         $this->assertSame('sql', $event['type']);
         $this->assertNotEmpty($event['stackTrace']);
-        // The failing statement and its parameters ship in customData so the
-        // dashboard can show exactly what was executed. Non-secret values stay
-        // visible; scrub_sql() masks what is secret-shaped (covered below).
-        $this->assertArrayHasKey('customData', $event);
-        $this->assertStringContainsString('guardlms_nonexistent_table', $event['customData']['sqlQuery']);
-        $this->assertStringContainsString('private-value', $event['customData']['sqlParams']);
+        $this->assertArrayNotHasKey('customData', $event);
+        $this->assertStringNotContainsString('guardlms_nonexistent_table', json_encode($event));
+        $this->assertStringNotContainsString('private-value', json_encode($event));
         $reporter->flush_sql_logs();
         $this->assertCount(1, $reporter->batches);
     }
 
     /**
-     * Query context keeps ordinary literals visible but masks secrets, hashes and emails.
+     * Database debug details must not reach direct reports or chained exceptions.
      */
-    public function test_sql_context_redaction(): void {
-        $context = server_errors::sql_context(
-            "UPDATE {user} SET password = '\$2y\$10\$abcdefghijklmnopqrstuvwxyzabcdef' WHERE email = 'jane@example.com'",
-            "array (\n  'token' => 'abc123',\n  'id' => 5,\n)"
-        );
-        $this->assertStringContainsString('UPDATE {user}', $context['sqlQuery']);
-        $this->assertStringNotContainsString('$2y$10$', $context['sqlQuery']);
-        $this->assertStringNotContainsString('jane@example.com', $context['sqlQuery']);
-        $this->assertStringContainsString('[email]', $context['sqlQuery']);
-        $this->assertStringNotContainsString('abc123', $context['sqlParams']);
-        $this->assertStringContainsString('[redacted]', $context['sqlParams']);
-        $this->assertStringContainsString("'id' => 5", $context['sqlParams']);
+    public function test_sql_details_stay_local(): void {
+        $exception = new \dml_read_exception('private-details', 'SELECT privatecolumn', ['private-value']);
+        $reporter = $this->reporter();
+        foreach ([$exception, new \RuntimeException('Wrapper', 0, $exception)] as $error) {
+            $event = $reporter->exception_event($error, true);
+            $this->assertStringNotContainsString('private', json_encode($event));
+            $this->assertArrayNotHasKey('customData', $event);
+        }
+    }
+
+    /**
+     * Script URLs preserve useful paths without form values or query arguments.
+     */
+    public function test_reported_script_path(): void {
+        $reporter = new class extends server_errors {
+            /**
+             * Return the URL used by a web report.
+             *
+             * @param string $path Script path
+             * @return string URL
+             */
+            public function reported_url(string $path): string {
+                return $this->page_url($path);
+            }
+        };
+        $this->assertStringEndsWith('/course/view.php', $reporter->reported_url('/course/view.php?value=private'));
+        $this->assertStringEndsWith('/file.php', $reporter->reported_url('/file.php/private'));
     }
 
     /**
@@ -346,10 +358,11 @@ final class server_errors_test extends \advanced_testcase {
     public function test_ajax_sql_error_without_debug_trace(): void {
         $reporter = $this->reporter();
         $body = json_encode([['error' => true, 'exception' => [
-            'errorcode' => 'dmlreadexception', 'message' => 'Error reading from database',
+            'errorcode' => 'dmlreadexception', 'message' => 'Error reading from database (SELECT privatecolumn)',
         ]]]);
         $this->assertSame($body, $reporter->observe_ajax_output($body, PHP_OUTPUT_HANDLER_FINAL));
         $this->assertSame('sql', $reporter->batches[0][0]['type']);
+        $this->assertStringNotContainsString('privatecolumn', json_encode($reporter->batches));
         $this->assertArrayNotHasKey('stackTrace', $reporter->batches[0][0]);
     }
 

@@ -26,11 +26,11 @@
 defined('MOODLE_INTERNAL') || die();
 
 $plugin->component = 'local_guardlms';
-$plugin->version = 2026121600;
+$plugin->version = 2026121800;
 // Every feature, real-time monitoring included, supports Moodle 3.9 and later.
 // From 4.4 the head content is emitted through the Hooks API registration in
 // db/hooks.php; below it, through the legacy before_standard_html_head callback
 // in lib.php.
 $plugin->requires = 2020061500; // Moodle 3.9.
 $plugin->maturity = MATURITY_STABLE;
-$plugin->release = '1.13.0';
+$plugin->release = '1.13.1';

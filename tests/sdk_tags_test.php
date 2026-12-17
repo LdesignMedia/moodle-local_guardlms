@@ -210,6 +210,11 @@ final class sdk_tags_test extends \advanced_testcase {
             '//dashboard.guardlms.com/sdk/guardlms.min.js',
             '/sdk/guardlms.min.js',
             'ftp://dashboard.guardlms.com/sdk/guardlms.min.js',
+            'https://other.example/sdk.js',
+            'https://dashboard.guardlms.com.example.org/sdk.js',
+            'https://dashboard.guardlms.com@other.example/sdk.js',
+            'https://dashboard.guardlms.com:8443/sdk.js',
+            'https://other.guardlms.com/sdk.js',
             'not a url at all',
             ] as $url
         ) {

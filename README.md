@@ -66,7 +66,7 @@ The inventory reports software, environment and selected configuration metadata.
 Account records, passwords, reCAPTCHA keys and configured IP lists stay in Moodle.
 
 Optional browser monitoring sends page URLs and diagnostic context. PHP/SQL error
-reporting can also send redacted SQL and request parameters. Review the
+reporting omits SQL statements, bound parameters, query strings and form data. Review the
 [monitoring privacy details](docs/monitoring.md) before enabling these features,
 and the [inventory reference](docs/inventory.md) for the configuration payload.
 
