@@ -89,6 +89,7 @@ $string['privacy:metadata:guardlms:useragent'] = 'The browser and operating syst
 $string['sdk:analyticsnotinplan'] = 'Analytics is not included in your GuardLMS plan.';
 $string['sdk:backendunsupported'] = 'This GuardLMS instance does not support real-time monitoring yet.';
 $string['sdk:backendunsupportedactive'] = 'This GuardLMS instance no longer offers real-time monitoring, but monitoring is still switched on here and the GuardLMS script is still being loaded on every page. Untick the box below and save to stop it.';
+$string['sdk:backendunsupportedblocked'] = 'GuardLMS no longer offers real-time monitoring. The saved settings cannot load the monitoring script. Turn monitoring off or check the connection and refresh the settings.';
 $string['sdk:domainmismatch'] = 'GuardLMS only accepts data from {$a->allowed}; this site reports as {$a->actual}. Update Allowed domains in the GuardLMS dashboard.';
 $string['sdk:lastrefresh'] = 'Last successful refresh: {$a}';
 $string['sdk:norefreshyet'] = 'No successful refresh yet.';

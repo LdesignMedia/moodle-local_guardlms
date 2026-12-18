@@ -503,7 +503,7 @@ class sdk_config {
     /**
      * Resolve §5.3 to exactly one headline plus any advisories.
      *
-     * The precedence chain is 2 -> 5 -> 4 -> 7 -> 1. Rows 6 and 3 are
+     * The precedence chain is 2 -> 5 -> 4 -> 7 -> 1 -> 8. Rows 6 and 3 are
      * non-exclusive advisories: they render in addition to the headline,
      * because a domain mismatch or a missing analytics entitlement is worth
      * saying even on an otherwise healthy site.
@@ -533,16 +533,9 @@ class sdk_config {
                 return $status;
             }
 
-            // Monitoring is switched on, so the SDK is still loading on every
-            // page from the payload already stored. Hiding the section here
-            // would take away the only control for turning that off, leaving
-            // third-party JavaScript running with no way to stop it - which is
-            // how a backend that starts answering 404 would strand a live site.
-            // Injection is deliberately NOT suppressed: one failed refresh must
-            // not silently kill a working install. Say what is happening and
-            // leave the toggle usable.
+            // Keep the toggle available when the last known configuration can still load.
             $status['row'] = 2;
-            $status['headline'] = 'sdk:backendunsupportedactive';
+            $status['headline'] = self::injection_allowed() ? 'sdk:backendunsupportedactive' : 'sdk:backendunsupportedblocked';
 
             return $status;
         }

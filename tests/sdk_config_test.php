@@ -272,6 +272,10 @@ final class sdk_config_test extends \advanced_testcase {
         // Injection continues deliberately: one failed refresh must not
         // silently kill a working install.
         $this->assertTrue(sdk_config::injection_allowed());
+
+        set_config('sdkurl', '', 'local_guardlms');
+        $this->assertFalse(sdk_config::injection_allowed());
+        $this->assertSame('sdk:backendunsupportedblocked', sdk_config::status()['headline']);
     }
 
     /**
