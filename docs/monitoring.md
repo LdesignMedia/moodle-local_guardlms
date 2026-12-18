@@ -67,9 +67,12 @@ or the last refresh error.
 ## Server errors (opt-in)
 
 Enable **Report PHP and SQL errors** in the plugin settings. This is independent
-of the browser SDK checkbox and defaults to off. A connected site, valid SDK key
-and active GuardLMS monitoring are required. Deploy GuardLMS with PHP/SQL ingest
-support and run both the GuardLMS migration and Moodle plugin upgrade first.
+of the browser SDK checkbox and defaults to off. A connected site, valid SDK key,
+active GuardLMS monitoring and a valid HTTPS error endpoint are required.
+The same endpoint check applies to scheduled SQL retries.
+
+Deploy GuardLMS with PHP/SQL ingest support and run both the GuardLMS
+migration and Moodle plugin upgrade first.
 
 To enforce the setting in `config.php` (before loading `lib/setup.php`):
 

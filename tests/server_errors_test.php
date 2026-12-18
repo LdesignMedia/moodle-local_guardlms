@@ -98,6 +98,11 @@ final class server_errors_test extends \advanced_testcase {
         set_config('sdksubscriptionactive', 1, 'local_guardlms');
         $this->assertFalse(server_errors::enabled());
         $CFG->forced_plugin_settings['local_guardlms']['servererrorsenabled'] = 1;
+        foreach (['', 'http://guardlms.example/collect', 'https://', 'https://bad host/collect'] as $endpoint) {
+            set_config('sdkerrorsendpoint', $endpoint, 'local_guardlms');
+            $this->assertFalse(server_errors::enabled(), $endpoint);
+        }
+        set_config('sdkerrorsendpoint', 'https://guardlms.example/api/sdk/errors/collect', 'local_guardlms');
         $this->assertTrue(server_errors::enabled());
         $CFG->forced_plugin_settings['local_guardlms']['servererrorsenabled'] = 0;
         set_config('servererrorsenabled', 1, 'local_guardlms');
