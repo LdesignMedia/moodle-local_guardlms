@@ -48,6 +48,8 @@ class server_errors {
     private string $origin;
     /** @var string Application release. */
     private string $appversion;
+    /** @var bool Explicit permission to send bound SQL values for this request. */
+    private bool $includeparams;
     /** @var int Request start, used to match native SQL failures. */
     private int $started;
     /** @var string Bounded response fragment for Moodle's standard AJAX endpoint. */
@@ -63,6 +65,8 @@ class server_errors {
     public function __construct() {
         global $CFG;
         $this->started = time();
+        $this->includeparams = get_config('local_guardlms', 'servererrorsenabled')
+            && get_config('local_guardlms', 'serversqlparams');
         $this->observed = new \SplObjectStorage();
         $this->key = sdk_config::key();
         $this->endpoint = sdk_config::errors_endpoint();
@@ -139,6 +143,54 @@ class server_errors {
         global $DB;
         set_config('serversqlcursor', (int) $DB->get_field_sql('SELECT MAX(id) FROM {log_queries}'), 'local_guardlms');
         $DB->delete_records('local_guardlms_sql_sent');
+        self::params_updated();
+    }
+
+    /**
+     * Keep parameter consent separate from the delivery cursor so pending errors are still delivered.
+     */
+    public static function params_updated(): void {
+        global $DB;
+        if (get_config('local_guardlms', 'serversqlparams') && get_config('local_guardlms', 'servererrorsenabled')) {
+            $cursor = (int) $DB->get_field_sql('SELECT MAX(id) FROM {log_queries}');
+            set_config('serverparamcursor', $cursor, 'local_guardlms');
+        } else {
+            unset_config('serverparamcursor', 'local_guardlms');
+        }
+        // A settings request that started with consent must respect revocation during shutdown.
+        if (self::$instance !== null) {
+            self::$instance->includeparams = false;
+        }
+    }
+
+    /**
+     * Send only bounded, flat Moodle parameter exports alongside a recognised query.
+     * Screening is best effort. Positional parameters can still contain personal data.
+     *
+     * @param array $event Outgoing report
+     * @param string $params Moodle's var_export of the bindings
+     */
+    private static function add_sql_params(array &$event, string $params): void {
+        $query = $event['customData']['sqlQuery'] ?? '';
+        if ($query === '' || strlen($query) >= 4000 || strlen($params) > 4000 || $params === '') {
+            return;
+        }
+        // Never reconstruct native log values as executable PHP.
+        $format = <<<'REGEX'
+~\Aarray \(\s*(?:(?:\d+|'[a-zA-Z0-9_:]+') => (?:NULL|true|false|-?[\d.eE+-]+|'(?:[^'\\]++|\\['\\])*'),\s*)+\)\z~
+REGEX;
+        if (preg_match($format, $params) !== 1) {
+            return;
+        }
+        $sensitive = '/password|passwd|secret|token|api_?key|authorization|sesskey|nonce|bearer\s|cookie|private.key/i';
+        if (preg_match($sensitive, $query . "\n" . $params)) {
+            return;
+        }
+        // Suppress the whole list for likely email addresses, password hashes or opaque credentials.
+        if (preg_match('/@|\$2[aby]\$|\$argon2|[a-z0-9_+-]{32,}/i', $params)) {
+            return;
+        }
+        $event['customData']['sqlParams'] = $params;
     }
 
     /**
@@ -260,13 +312,12 @@ class server_errors {
                 $event = $this->base_event();
                 $code = is_string($exception['errorcode'] ?? null) ? $exception['errorcode'] : '';
                 $event['type'] = preg_match('/^(dml|ddl)/', $code) ? 'sql' : 'php';
-                $event['message'] = self::scrub($exception['message'], 1000) ?: 'Moodle AJAX exception';
+                $event['message'] = $event['type'] === 'sql'
+                    ? 'Database query failed'
+                    : (self::scrub($exception['message'], 1000) ?: 'Moodle AJAX exception');
                 $event['handled'] = true;
                 $event['context'] = 'Moodle AJAX exception';
-                $event['customData'] = array_merge(
-                    ['moodleErrorCode' => self::scrub($code, 100)],
-                    $this->request_context()
-                );
+                $event['customData']['moodleErrorCode'] = self::scrub($code, 100);
                 if (is_string($exception['backtrace'] ?? null)) {
                     $event['stackTrace'] = self::scrub($exception['backtrace'], 10000);
                 }
@@ -386,9 +437,7 @@ class server_errors {
     }
 
     /**
-     * Build a safe throwable payload; never serialize trace arguments. For SQL
-     * failures the exception's debuginfo is parsed into a redacted query/params
-     * fragment rather than forwarded raw.
+     * Report exceptions without trace arguments or database debugging details.
      * @param \Throwable $exception Throwable to report.
      * @param bool $handled Whether application code handled this failure.
      * @return array Ingest event.
@@ -399,7 +448,6 @@ class server_errors {
         $event = $this->base_event();
         $event['type'] = $exception instanceof \dml_exception ? 'sql' : 'php';
         $event['message'] = self::scrub(self::exception_message($exception), 1000) ?: get_class($exception);
-        $event['customData'] = array_merge($event['customData'] ?? [], $this->request_context());
         $event['errorClass'] = substr(get_class($exception), 0, 255);
         $event['handled'] = $handled;
         $event['severity'] = $handled ? 'medium' : 'high';
@@ -408,22 +456,61 @@ class server_errors {
         $stack = format_backtrace($trace, true);
         $previous = $exception->getPrevious();
         for ($depth = 0; $previous && $depth < 5; $depth++) {
-            $stack .= "\nCaused by " . get_class($previous) . ': ' . $previous->getMessage() . "\n";
+            $stack .= "\nCaused by " . get_class($previous) . ': ' . self::exception_message($previous) . "\n";
             $stack .= format_backtrace(array_merge([
                 ['file' => $previous->getFile(), 'line' => $previous->getLine()],
             ], $previous->getTrace()), true);
             $previous = $previous->getPrevious();
         }
         $event['stackTrace'] = self::scrub($stack, 10000);
-        if ($exception instanceof \dml_exception) {
-            // Debuginfo carries the failing statement and params only when Moodle debugging is on.
-            // It is empty otherwise.
-            $sqlcontext = self::sql_context_from_debuginfo((string) ($exception->debuginfo ?? ''));
-            if ($sqlcontext !== []) {
-                $event['customData'] = array_merge($event['customData'] ?? [], $sqlcontext);
+        if ($exception instanceof \dml_exception && is_string($exception->sql ?? null)) {
+            self::add_sql_query($event, $exception->sql);
+            if ($this->includeparams && !empty($exception->params) && is_array($exception->params)) {
+                self::add_sql_params($event, var_export($exception->params, true));
             }
         }
         return $event;
+    }
+
+    /**
+     * Keep the statement shape without parsing driver messages or exported parameters.
+     * Omit ambiguous dialect syntax instead of falling back to unfiltered SQL.
+     *
+     * @param array $event Outgoing error report
+     * @param string $sql Statement from Moodle's structured SQL field
+     */
+    private static function add_sql_query(array &$event, string $sql): void {
+        if ($sql === '' || strlen($sql) > 65536 || strpos($sql, '\\') !== false) {
+            return;
+        }
+
+        // Match every byte in order. Never resume after unrecognised or unterminated input.
+        $pattern = <<<'REGEX'
+~\G(?:
+    (?<comment> /\*(?:(?!/\*|\*/).)*\*/ | --[^\r\n]* )
+  | (?<literal> '(?:[^']++|'')*' | "(?:[^"]++|"")*" | \x60(?:[^\x60]++|\x60\x60)*\x60
+              | 0x[0-9a-f_]+ | 0b[01_]+ | 0o[0-7_]+
+              | (?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:e[+-]?[\d_]+)? )
+  | (?<syntax> [a-z_][a-z_0-9]* | \$\d+ | \s+ | /(?!\*) | -(?!-) | [*+%=<>!.,?:;(){}\[\]|&^] )
+)~isx
+REGEX;
+        $query = '';
+        $offset = 0;
+        while ($offset < strlen($sql)) {
+            if (preg_match($pattern, $sql, $match, 0, $offset) !== 1) {
+                return;
+            }
+            $offset += strlen($match[0]);
+            if ($match['comment'] !== '') {
+                $query .= ' ';
+            } else {
+                $query .= $match['syntax'] ?? '?';
+            }
+        }
+        $query = trim(preg_replace('/\s+/', ' ', $query));
+        if ($query !== '') {
+            $event['customData']['sqlQuery'] = substr($query, 0, 4000);
+        }
     }
 
     /**
@@ -454,12 +541,15 @@ class server_errors {
             }
             // Receipts rather than a moving MAX(id) cursor: a long transaction may
             // commit an older ID after a newer request has already been delivered.
+            $boundary = get_config('local_guardlms', 'serverparamcursor');
+            $withparams = $this->includeparams && $boundary !== false;
+            $paramfield = $withparams ? ', q.sqlparams' : '';
             $logs = $DB->get_records_sql(
-                'SELECT q.id, q.info, q.backtrace, q.timelogged, q.sqltext, q.sqlparams
+                "SELECT q.id, q.sqltext, q.backtrace, q.timelogged{$paramfield}
                    FROM {log_queries} q
               LEFT JOIN {local_guardlms_sql_sent} s ON s.logid = q.id
                   WHERE q.id > ? AND q.error = 1 AND s.id IS NULL
-               ORDER BY q.id ASC',
+               ORDER BY q.id ASC",
                 [(int) $cursor],
                 0,
                 50
@@ -468,7 +558,7 @@ class server_errors {
             foreach ($logs as $log) {
                 $event = $this->base_event();
                 $event['type'] = 'sql';
-                $event['message'] = self::scrub('Database query failed: ' . $log->info, 1000);
+                $event['message'] = 'Database query failed';
                 $event['errorClass'] = 'dml_exception';
                 $event['stackTrace'] = self::scrub($log->backtrace, 10000);
                 if (preg_match_all('/line (\d+) of ([^\r\n]+?):/', $log->backtrace, $frames, PREG_SET_ORDER)) {
@@ -481,13 +571,12 @@ class server_errors {
                     }
                 }
                 $event['timestamp'] = gmdate('c', (int) $log->timelogged);
-                // The native log always has the failing statement and params,
-                // independent of the site's debugging level.
-                $sqlcontext = self::sql_context((string) ($log->sqltext ?? ''), (string) ($log->sqlparams ?? ''));
-                if ($sqlcontext !== []) {
-                    $event['customData'] = array_merge($event['customData'] ?? [], $sqlcontext);
-                }
                 // Core log_queries has no request URL or handled flag; do not invent them.
+                unset($event['customData']);
+                self::add_sql_query($event, (string) $log->sqltext);
+                if ($withparams && $log->id > (int) $boundary) {
+                    self::add_sql_params($event, (string) $log->sqlparams);
+                }
                 $event['pageUrl'] = $this->siteurl;
                 $event['context'] = 'Moodle SQL error log';
                 $events[] = $event;
@@ -506,101 +595,42 @@ class server_errors {
     }
 
     /**
-     * Shared event context. No cookies, headers or CLI arguments; the query
-     * string is included with secret-shaped parameters masked by scrub().
+     * Keep only the script path and a known HTTP method. Never read query or form data.
+     *
      * @return array Base event.
      */
     private function base_event(): array {
         $iscli = defined('CLI_SCRIPT') && CLI_SCRIPT;
-        $path = $iscli ? '' : ($_SERVER['SCRIPT_NAME'] ?? '');
-        $url = $path !== '' ? $this->origin . '/' . ltrim($path, '/') : $this->siteurl;
-        $qs = $iscli ? '' : trim((string) ($_SERVER['QUERY_STRING'] ?? ''));
-        if ($qs !== '') {
-            $url .= '?' . self::scrub($qs, 500);
-        }
-        return [
-            'pageUrl' => substr($url, 0, 1000),
+        $path = $iscli ? '' : (string) ($_SERVER['SCRIPT_NAME'] ?? '');
+        $method = $iscli ? '' : (string) ($_SERVER['REQUEST_METHOD'] ?? '');
+        $event = [
+            'pageUrl' => $this->page_url($path),
             'timestamp' => gmdate('c'),
             'severity' => 'high',
             'appVersion' => substr($this->appversion, 0, 50),
             'context' => 'Moodle server',
         ];
+        if (in_array($method, ['GET', 'POST', 'HEAD', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'], true)) {
+            $event['customData'] = ['requestMethod' => $method];
+        }
+        return $event;
     }
 
     /**
-     * Request context needed to reproduce a failure: method, GET and POST data.
-     * Sensitive keys are masked by name; values are bounded and scrubbed.
-     * @return array customData fragment (empty on CLI).
+     * Exclude query strings and path arguments from the reported script URL.
+     *
+     * @param string $path Server script name
+     * @return string Script URL or site root
      */
-    private function request_context(): array {
-        if (defined('CLI_SCRIPT') && CLI_SCRIPT) {
-            return [];
+    protected function page_url(string $path): string {
+        if (!preg_match('~^(/[^?#]*?\.php)(?:[/?#]|$)~i', $path, $matches)) {
+            return $this->siteurl;
         }
-        $context = [];
-        $method = substr((string) ($_SERVER['REQUEST_METHOD'] ?? ''), 0, 10);
-        if ($method !== '') {
-            $context['requestMethod'] = $method;
-        }
-        $get = self::scrub_params($_GET);
-        if ($get !== '') {
-            $context['requestQuery'] = $get;
-        }
-        $post = self::scrub_params($_POST);
-        if ($post !== '') {
-            $context['requestPost'] = $post;
-        }
-        return $context;
+        return substr($this->origin . $matches[1], 0, 1000);
     }
 
     /**
-     * Export request parameters as bounded JSON with sensitive keys masked.
-     * @param array $params Raw $_GET/$_POST.
-     * @param int $limit Maximum output length.
-     * @return string JSON object string, empty when there is nothing to show.
-     */
-    public static function scrub_params(array $params, int $limit = 2000): string {
-        $clean = [];
-        $count = 0;
-        foreach ($params as $key => $value) {
-            if ($count++ >= 50) {
-                $clean['…'] = 'truncated';
-                break;
-            }
-            $k = (string) $key;
-            if (self::is_sensitive_key($k)) {
-                $clean[$k] = '[redacted]';
-                continue;
-            }
-            if (is_object($value) && !($value instanceof \Stringable)) {
-                continue;
-            }
-            if (is_array($value)) {
-                $value = json_encode($value, JSON_INVALID_UTF8_SUBSTITUTE);
-            }
-            $clean[$k] = self::scrub_sql((string) $value, 200);
-        }
-        if ($clean === []) {
-            return '';
-        }
-        $out = json_encode($clean, JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_SLASHES);
-        return \core_text::substr((string) $out, 0, $limit);
-    }
-
-    /**
-     * Keys whose values must never leave the site (credentials, CSRF tokens).
-     * @param string $key Parameter name.
-     * @return bool Whether the value must be masked.
-     */
-    private static function is_sensitive_key(string $key): bool {
-        return (bool) preg_match(
-            '/pass(word)?|secret|[a-z_]*token|api_?key|authorization|sesskey|nonce|csrf|credential|private/i',
-            $key
-        );
-    }
-
-    /**
-     * Remove common secrets and literals from messages and stack traces. For the
-     * query/params fragment attached to SQL failures, see scrub_sql().
+     * Remove common secrets and literals from messages and stack traces.
      * @param string $value Input text.
      * @param int $limit Maximum output length.
      * @return string Redacted text.
@@ -619,116 +649,32 @@ class server_errors {
     }
 
     /**
-     * Stable exception message for grouping.
+     * Database error messages can include SQL and parameter values even without debuginfo.
      *
-     * With debugging on, Moodle embeds debuginfo (the failing query and its
-     * params) into a dml exception's getMessage(). That would split error
-     * groups by the site's debug level and duplicate the query context that
-     * customData already carries, so strip it here.
-     *
-     * @param \Throwable $exception Throwable to read.
-     * @return string Message without the embedded debuginfo suffix.
+     * @param \Throwable $exception Throwable to report
+     * @return string Diagnostic message
      */
     public static function exception_message(\Throwable $exception): string {
-        $message = $exception->getMessage();
-        if (!($exception instanceof \dml_exception)) {
-            return $message;
+        if ($exception instanceof \dml_exception || $exception instanceof \ddl_exception) {
+            return 'Database query failed';
         }
-        $debuginfo = trim((string) ($exception->debuginfo ?? ''));
-        if ($debuginfo === '') {
-            return $message;
-        }
-        $pos = strpos($message, $debuginfo);
-        if ($pos !== false) {
-            return rtrim(substr($message, 0, $pos), " \t\n(");
-        }
-        // Whitespace inside the embedded copy can differ from debuginfo;
-        // fall back to matching on the debuginfo's first line.
-        $firstline = preg_quote(trim((string) strtok($debuginfo, "\n")), '/');
-        if ($firstline !== '' && preg_match('/^(.*?)\s*\(\s*' . $firstline . '.*$/is', $message, $m)) {
-            return trim($m[1]);
-        }
-        return $message;
+        return $exception->getMessage();
     }
 
     /**
-     * Query context for SQL failures: the failing statement and its parameters.
+     * Grouped errors merge custom fields. Explicitly clear any previous SQL values
+     * when the latest occurrence has no query or permission to include bindings.
      *
-     * Secrets, password hashes and emails are redacted; other literals stay
-     * visible so the statement remains debuggable.
-     *
-     * @param string $sqltext Raw SQL from log_queries.sqltext or debuginfo.
-     * @param string $sqlparams var_export'ed params from log_queries.sqlparams or debuginfo.
-     * @return array customData fragment with sqlQuery/sqlParams keys.
+     * @param array $events Events to transmit
+     * @return array Ingest request
      */
-    public static function sql_context(string $sqltext, string $sqlparams): array {
-        $context = [];
-        if (trim($sqltext) !== '') {
-            $context['sqlQuery'] = self::scrub_sql($sqltext, 4000);
+    protected static function payload(array $events): array {
+        foreach ($events as $index => $event) {
+            if ($event['type'] === 'sql') {
+                $events[$index]['customData'] = ($event['customData'] ?? []) + ['sqlQuery' => null, 'sqlParams' => null];
+            }
         }
-        if (trim($sqlparams) !== '') {
-            $context['sqlParams'] = self::scrub_sql($sqlparams, 4000);
-        }
-        return $context;
-    }
-
-    /**
-     * Extract query and parameters from a dml exception's debuginfo.
-     *
-     * Moodle fills debuginfo with the SQL statement followed by a
-     * print_r-style params block and an "Error code:" tail — and only when
-     * debugging is enabled on the site.
-     *
-     * @param string $debuginfo Raw exception debuginfo.
-     * @return array customData fragment with sqlQuery/sqlParams keys, possibly empty.
-     */
-    public static function sql_context_from_debuginfo(string $debuginfo): array {
-        if (trim($debuginfo) === '') {
-            return [];
-        }
-        $sql = '';
-        $params = '';
-        if (
-            preg_match(
-                '/^\s*(?:SELECT|INSERT|UPDATE|DELETE|WITH)\b.+?(?=^\s*(?:\[|array\s*\()|^\s*Error code:|\z)/ims',
-                $debuginfo,
-                $m
-            )
-        ) {
-            $sql = trim($m[0]);
-        }
-        if (preg_match('/(?:\[?\s*array\s*\().+?(?=^\s*Error code:|\z)/ims', $debuginfo, $m)) {
-            $params = trim($m[0]);
-        }
-        return self::sql_context($sql, $params);
-    }
-
-    /**
-     * Redact secrets from SQL text while keeping the statement debuggable.
-     *
-     * Unlike scrub(), quoted string literals stay intact: the point of this
-     * field is seeing which values the failing query ran with. Password hashes,
-     * secret-shaped assignments and emails are still masked.
-     *
-     * @param string $value SQL text or exported params.
-     * @param int $limit Maximum output length.
-     * @return string Redacted text.
-     */
-    public static function scrub_sql(string $value, int $limit): string {
-        global $CFG;
-        $value = str_replace([$CFG->dirroot, $CFG->dataroot], ['[dirroot]', '[dataroot]'], $value);
-        // Password hashes (bcrypt and friends) appearing as parameter values.
-        $value = preg_replace('/\$2[aby]\$\d{2}\$[.\/A-Za-z0-9]{20,}/', '[redacted]', $value);
-        // Secret-shaped key/value pairs in SQL, URL or var_export syntax; the
-        // key may itself be quoted in exported arrays ('token' => ...).
-        $value = preg_replace(
-            '/(["\']?\b(?:password|passwd|secret|[a-z_]*token|api_?key|authorization|sesskey|nonce)\b["\']?\s*(?:=>|[=:])\s*)' .
-                '(?:\'[^\']*\'|"[^"]*"|[^\s,&;)]+)/i',
-            '$1[redacted]',
-            $value
-        );
-        $value = preg_replace('/[\w.+-]+@[\w.-]+\.[a-z]{2,}/i', '[email]', $value);
-        return \core_text::substr($value, 0, $limit);
+        return ['errors' => $events];
     }
 
     /**
@@ -743,7 +689,7 @@ class server_errors {
         }
         curl_setopt_array($curl, [
             CURLOPT_POST => true,
-            CURLOPT_POSTFIELDS => json_encode(['errors' => $events], JSON_INVALID_UTF8_SUBSTITUTE),
+            CURLOPT_POSTFIELDS => json_encode(self::payload($events), JSON_INVALID_UTF8_SUBSTITUTE),
             CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'X-SDK-Key: ' . $this->key, 'Origin: ' . $this->origin],
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_FOLLOWLOCATION => false,
@@ -753,6 +699,20 @@ class server_errors {
         ]);
         $response = curl_exec($curl);
         $status = (int) curl_getinfo($curl, CURLINFO_HTTP_CODE);
-        return $response !== false && $status >= 200 && $status < 300;
+        return $response !== false && $status >= 200 && $status < 300
+            && self::batch_accepted($response, count($events));
+    }
+
+    /**
+     * Only acknowledge an entire batch after the collector confirms queueing it.
+     *
+     * @param string $response Collector response
+     * @param int $count Number of submitted events
+     * @return bool Whether the full batch was queued
+     */
+    protected static function batch_accepted(string $response, int $count): bool {
+        $receipt = json_decode($response, true);
+        return $count > 0 && ($receipt['status'] ?? null) === 'success'
+            && ($receipt['received'] ?? null) === $count && ($receipt['queued'] ?? null) === $count;
     }
 }

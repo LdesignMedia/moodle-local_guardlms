@@ -126,31 +126,185 @@ final class server_errors_test extends \advanced_testcase {
         $event = $reporter->batches[0][0];
         $this->assertSame('sql', $event['type']);
         $this->assertNotEmpty($event['stackTrace']);
-        // The failing statement and its parameters ship in customData so the
-        // dashboard can show exactly what was executed. Non-secret values stay
-        // visible; scrub_sql() masks what is secret-shaped (covered below).
-        $this->assertArrayHasKey('customData', $event);
         $this->assertStringContainsString('guardlms_nonexistent_table', $event['customData']['sqlQuery']);
-        $this->assertStringContainsString('private-value', $event['customData']['sqlParams']);
+        $this->assertArrayNotHasKey('sqlParams', $event['customData']);
+        $this->assertStringNotContainsString('private-value', json_encode($event));
         $reporter->flush_sql_logs();
         $this->assertCount(1, $reporter->batches);
     }
 
     /**
-     * Query context keeps ordinary literals visible but masks secrets, hashes and emails.
+     * The grouped dashboard merges fields rather than replacing the entire SQL context.
      */
-    public function test_sql_context_redaction(): void {
-        $context = server_errors::sql_context(
-            "UPDATE {user} SET password = '\$2y\$10\$abcdefghijklmnopqrstuvwxyzabcdef' WHERE email = 'jane@example.com'",
-            "array (\n  'token' => 'abc123',\n  'id' => 5,\n)"
+    public function test_sql_payload_clears_previous_values(): void {
+        $reporter = new class extends server_errors {
+            /**
+             * Inspect the final request before encoding.
+             *
+             * @param array $events Test events
+             * @return array Request
+             */
+            public function request(array $events): array {
+                return self::payload($events);
+            }
+        };
+        $php = ['type' => 'php'];
+        $query = ['sqlQuery' => 'SELECT ?', 'requestMethod' => 'POST'];
+        $values = $query + ['sqlParams' => 'example'];
+        $events = $reporter->request([
+            ['type' => 'sql', 'customData' => $values],
+            ['type' => 'sql', 'customData' => $query],
+            ['type' => 'sql'],
+            $php,
+        ])['errors'];
+        $this->assertSame($values, $events[0]['customData']);
+        $this->assertSame($query + ['sqlParams' => null], $events[1]['customData']);
+        $this->assertSame(['sqlQuery' => null, 'sqlParams' => null], $events[2]['customData']);
+        $this->assertSame($php, $events[3]);
+    }
+
+    /**
+     * Both switches are required. The masked statement stays separate from its values.
+     */
+    public function test_sql_parameter_consent(): void {
+        $error = new \dml_read_exception('private', 'SELECT id FROM mdl_user WHERE id = ?', [12345]);
+        foreach ([[0, 0], [1, 0], [0, 1], [1, 1], [1, 0]] as [$server, $params]) {
+            set_config('servererrorsenabled', $server, 'local_guardlms');
+            set_config('serversqlparams', $params, 'local_guardlms');
+            server_errors::params_updated();
+            $event = $this->reporter()->exception_event($error, false);
+            $this->assertSame('SELECT id FROM mdl_user WHERE id = ?', $event['customData']['sqlQuery']);
+            if ($server && $params) {
+                $this->assertSame(var_export([12345], true), $event['customData']['sqlParams']);
+            } else {
+                $this->assertArrayNotHasKey('sqlParams', $event['customData']);
+            }
+        }
+    }
+
+    /**
+     * Even with permission, suppress sensitive, oversized or unrecognised bindings.
+     */
+    public function test_sql_parameter_screening(): void {
+        set_config('servererrorsenabled', 1, 'local_guardlms');
+        set_config('serversqlparams', 1, 'local_guardlms');
+        server_errors::params_updated();
+        $reporter = $this->reporter();
+        $cases = [
+            ['SELECT ?', ['test@example.org']],
+            ['SELECT ?', ['token' => 'private']],
+            ['UPDATE mdl_user SET password = ?', ['private']],
+            ['SELECT ?', [str_repeat('x', 4096)]],
+            ['SELECT ?', [['nested']]],
+            ['SELECT $$private$$', [123]],
+            ['SELECT ?', []],
+        ];
+        foreach ($cases as [$statement, $values]) {
+            $error = new \dml_write_exception('private', $statement, $values);
+            $event = $reporter->exception_event($error, false);
+            $this->assertArrayNotHasKey('sqlParams', $event['customData'] ?? []);
+        }
+    }
+
+    /**
+     * Opt-in must not add bindings to older queued errors or discard pending deliveries.
+     */
+    public function test_native_parameter_boundary(): void {
+        global $DB;
+        set_config('servererrorsenabled', 1, 'local_guardlms');
+        server_errors::settings_updated();
+        server_errors::force_sql_logging();
+        foreach (['earlier', 'current', 'disabled'] as $value) {
+            if ($value !== 'earlier') {
+                set_config('serversqlparams', (int) ($value === 'current'), 'local_guardlms');
+                server_errors::params_updated();
+            }
+            try {
+                $DB->get_records_sql('SELECT * FROM {guardlms_nonexistent_table} WHERE name = ?', [$value]);
+                $this->fail('Expected SQL failure.');
+            } catch (\dml_exception $exception) {
+                $this->assertNotEmpty($exception->getTrace());
+            }
+            if ($value === 'earlier') {
+                continue;
+            }
+            $reporter = $this->reporter();
+            $reporter->flush_sql_logs();
+            $batch = $reporter->batches[0];
+            $this->assertArrayNotHasKey('sqlParams', $batch[0]['customData']);
+            if ($value === 'current') {
+                $this->assertCount(2, $batch);
+                $this->assertStringContainsString('current', $batch[1]['customData']['sqlParams']);
+            } else {
+                $this->assertCount(1, $batch);
+            }
+        }
+    }
+
+    /**
+     * Only the structured SQL field is eligible for reporting.
+     */
+    public function test_sql_statement_without_values(): void {
+        $sql = "SELECT id2 FROM mdl_user WHERE id = ? AND note = 'O''Brien' AND score > -3_000.4e+5 /* private */";
+        $exception = new \dml_read_exception('private-details', $sql, ['private-value']);
+        $reporter = $this->reporter();
+        $event = $reporter->exception_event($exception, true);
+        $this->assertSame(
+            ['sqlQuery' => 'SELECT id2 FROM mdl_user WHERE id = ? AND note = ? AND score > -?'],
+            $event['customData']
         );
-        $this->assertStringContainsString('UPDATE {user}', $context['sqlQuery']);
-        $this->assertStringNotContainsString('$2y$10$', $context['sqlQuery']);
-        $this->assertStringNotContainsString('jane@example.com', $context['sqlQuery']);
-        $this->assertStringContainsString('[email]', $context['sqlQuery']);
-        $this->assertStringNotContainsString('abc123', $context['sqlParams']);
-        $this->assertStringContainsString('[redacted]', $context['sqlParams']);
-        $this->assertStringContainsString("'id' => 5", $context['sqlParams']);
+        $this->assertStringNotContainsString('private', json_encode($event));
+        $wrapped = $reporter->exception_event(new \RuntimeException('Wrapper', 0, $exception), true);
+        $this->assertStringNotContainsString('private', json_encode($wrapped));
+        $this->assertArrayNotHasKey('customData', $wrapped);
+
+        $sql = 'UPDATE mdl_user SET name = "private", score = 0xff WHERE id = $1 -- private';
+        $event = $reporter->exception_event(new \dml_write_exception('private', $sql, [12345]), false);
+        $this->assertSame(['sqlQuery' => 'UPDATE mdl_user SET name = ?, score = ? WHERE id = $1'], $event['customData']);
+        $this->assertStringNotContainsString('private', json_encode($event));
+    }
+
+    /**
+     * Unsupported syntax must never result in sending raw SQL.
+     */
+    public function test_ambiguous_sql_is_omitted(): void {
+        $reporter = $this->reporter();
+        foreach (["SELECT 'private", 'SELECT $$private$$', 'SELECT /* private', "SELECT 'a\\'private'", ''] as $sql) {
+            $event = $reporter->exception_event(new \dml_read_exception('private', $sql), false);
+            $this->assertArrayNotHasKey('customData', $event);
+            $this->assertStringNotContainsString('private', json_encode($event));
+        }
+    }
+
+    /**
+     * Limit the payload after masking and reject oversized inputs.
+     */
+    public function test_sql_size_limits(): void {
+        $reporter = $this->reporter();
+        $sql = 'SELECT ' . str_repeat('id, ', 1200) . 'name FROM mdl_user';
+        $event = $reporter->exception_event(new \dml_read_exception('private', $sql), false);
+        $this->assertSame(substr($sql, 0, 4000), $event['customData']['sqlQuery']);
+        $event = $reporter->exception_event(new \dml_read_exception('private', str_repeat($sql, 15)), false);
+        $this->assertArrayNotHasKey('customData', $event);
+    }
+
+    /**
+     * Script URLs preserve useful paths without form values or query arguments.
+     */
+    public function test_reported_script_path(): void {
+        $reporter = new class extends server_errors {
+            /**
+             * Return the URL used by a web report.
+             *
+             * @param string $path Script path
+             * @return string URL
+             */
+            public function reported_url(string $path): string {
+                return $this->page_url($path);
+            }
+        };
+        $this->assertStringEndsWith('/course/view.php', $reporter->reported_url('/course/view.php?value=private'));
+        $this->assertStringEndsWith('/file.php', $reporter->reported_url('/file.php/private'));
     }
 
     /**
@@ -314,6 +468,7 @@ final class server_errors_test extends \advanced_testcase {
         $this->assertCount(1, $reporter->batches);
         $this->assertSame('sql', $reporter->batches[0][0]['type']);
         $this->assertFalse($reporter->batches[0][0]['handled']);
+        $this->assertStringContainsString('guardlms_nonexistent_table', $reporter->batches[0][0]['customData']['sqlQuery']);
     }
     /**
      * The AJAX dispatcher returns caught failures instead of calling the global handler.
@@ -346,10 +501,11 @@ final class server_errors_test extends \advanced_testcase {
     public function test_ajax_sql_error_without_debug_trace(): void {
         $reporter = $this->reporter();
         $body = json_encode([['error' => true, 'exception' => [
-            'errorcode' => 'dmlreadexception', 'message' => 'Error reading from database',
+            'errorcode' => 'dmlreadexception', 'message' => 'Error reading from database (SELECT privatecolumn)',
         ]]]);
         $this->assertSame($body, $reporter->observe_ajax_output($body, PHP_OUTPUT_HANDLER_FINAL));
         $this->assertSame('sql', $reporter->batches[0][0]['type']);
+        $this->assertStringNotContainsString('privatecolumn', json_encode($reporter->batches));
         $this->assertArrayNotHasKey('stackTrace', $reporter->batches[0][0]);
     }
 
@@ -362,5 +518,27 @@ final class server_errors_test extends \advanced_testcase {
             $this->assertSame($body, $reporter->observe_ajax_output($body, PHP_OUTPUT_HANDLER_FINAL));
             $this->assertEmpty($reporter->batches);
         }
+    }
+
+    /**
+     * A 2xx alone never acknowledges a SQL batch.
+     */
+    public function test_confirm_entire_batch(): void {
+        $reporter = new class extends server_errors {
+            /**
+             * Check the collector reply for a two-event batch.
+             *
+             * @param string $body Response body
+             * @return bool Whether both events were queued
+             */
+            public function confirmed(string $body): bool {
+                return self::batch_accepted($body, 2);
+            }
+        };
+        $this->assertFalse($reporter->confirmed('<html>unavailable</html>'));
+        $this->assertFalse($reporter->confirmed('{"status":"success","received":2,"queued":1}'));
+        $this->assertFalse($reporter->confirmed('{"status":"success","received":1,"queued":2}'));
+        $this->assertFalse($reporter->confirmed('{"status":"failed","received":2,"queued":2}'));
+        $this->assertTrue($reporter->confirmed('{"status":"success","received":2,"queued":2}'));
     }
 }

@@ -187,6 +187,26 @@ final class sdk_tags_test extends \advanced_testcase {
     }
 
     /**
+     * Allow the provisioned API host only for the corresponding environment.
+     */
+    public function test_sdk_environment_origins(): void {
+        $this->resetAfterTest();
+        $this->set_up_injectable();
+        $production = 'https://api.guardlms.com/sdk/guardlms.min.js';
+        $staging = 'https://api-staging.guardlms.com/sdk/guardlms.min.js';
+        set_config('sdkurl', $production, 'local_guardlms');
+        $this->assertSame($production, head_injector::script_src());
+        set_config('sdkurl', $staging, 'local_guardlms');
+        $this->assertSame('', head_injector::script_src());
+        set_config('baseurl', 'https://dashboard-staging.guardlms.com', 'local_guardlms');
+        $this->assertSame($staging, head_injector::script_src());
+        set_config('sdkurl', $production, 'local_guardlms');
+        $this->assertSame('', head_injector::script_src());
+        set_config('sdkurl', 'https://api-staging.guardlms.com.example.org/sdk.js', 'local_guardlms');
+        $this->assertSame('', head_injector::script_src());
+    }
+
+    /**
      * E3: the src survives clean_param(PARAM_URL) unchanged, cache buster included.
      */
     public function test_script_src_survives_clean_param(): void {
@@ -210,6 +230,11 @@ final class sdk_tags_test extends \advanced_testcase {
             '//dashboard.guardlms.com/sdk/guardlms.min.js',
             '/sdk/guardlms.min.js',
             'ftp://dashboard.guardlms.com/sdk/guardlms.min.js',
+            'https://other.example/sdk.js',
+            'https://dashboard.guardlms.com.example.org/sdk.js',
+            'https://dashboard.guardlms.com@other.example/sdk.js',
+            'https://dashboard.guardlms.com:8443/sdk.js',
+            'https://other.guardlms.com/sdk.js',
             'not a url at all',
             ] as $url
         ) {
@@ -416,7 +441,7 @@ final class sdk_tags_test extends \advanced_testcase {
         $this->set_up_injectable();
 
         $hostile = '</script><script>window.pwned=1;//';
-        set_config('sdkerrorsendpoint', 'https://dashboard.guardlms.com/collect?x=' . $hostile, 'local_guardlms');
+        set_config('sdkignorederrors', json_encode([$hostile]), 'local_guardlms');
 
         $tags = head_injector::sdk_tags_for($this->env());
 

@@ -62,7 +62,7 @@ final class push_site_info_task_test extends \advanced_testcase {
             'received_siteurl' => 'https://internal.example.com',
         ]));
 
-        \curl::mock_response(json_encode(['data' => ['stale' => false]]));
+        \curl::mock_response(json_encode(['data' => ['website_id' => 42, 'components_upserted' => 1]]));
 
         $output = $this->execute_task();
 
@@ -82,7 +82,7 @@ final class push_site_info_task_test extends \advanced_testcase {
         set_config('apikey', 'push-key-from-connect', 'local_guardlms');
         set_config('lastpush', 123, 'local_guardlms');
         set_config('lastpushstatus', 201, 'local_guardlms');
-        \curl::mock_response(json_encode(['data' => ['stale' => true, 'components_upserted' => 0]]));
+        \curl::mock_response(json_encode(['data' => ['website_id' => 42, 'stale' => true]]));
 
         try {
             \local_guardlms\local\pusher::push();
@@ -107,5 +107,35 @@ final class push_site_info_task_test extends \advanced_testcase {
 
         $this->assertStringContainsString('not configured, skipping', $output);
         $this->assertFalse(get_config('local_guardlms', 'lastpushstatus'));
+    }
+
+    /**
+     * Invalid or misdirected receipts cannot stamp success or clear an existing refusal.
+     */
+    public function test_invalid_inventory_receipts(): void {
+        global $CFG;
+        $this->resetAfterTest();
+        require_once($CFG->libdir . '/filelib.php');
+        set_config('apikey', 'test-key', 'local_guardlms');
+        set_config('websiteid', 42, 'local_guardlms');
+        set_config('lastpush', 123, 'local_guardlms');
+        set_config('authrejectedat', 456, 'local_guardlms');
+        $bodies = [
+            '<html>Unavailable</html>',
+            '{"success":false,"data":{"website_id":42,"components_upserted":1}}',
+            '{"data":{"website_id":43,"components_upserted":1}}',
+            '{"data":{"website_id":42}}',
+        ];
+        foreach ($bodies as $body) {
+            \curl::mock_response($body);
+            try {
+                \local_guardlms\local\pusher::push();
+                $this->fail('Invalid receipt accepted.');
+            } catch (\moodle_exception $e) {
+                $this->assertSame('error:pushreceipt', $e->errorcode);
+            }
+            $this->assertSame('123', get_config('local_guardlms', 'lastpush'));
+            $this->assertSame('456', get_config('local_guardlms', 'authrejectedat'));
+        }
     }
 }

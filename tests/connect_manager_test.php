@@ -254,7 +254,11 @@ final class connect_manager_test extends \advanced_testcase {
             'expected_siteurl' => 'https://public.example.com',
             'received_siteurl' => 'https://internal.example.com',
         ]));
+        set_config('serversqlparams', 1, 'local_guardlms');
+        set_config('servererrorsenabled', 1, 'local_guardlms');
         connect_manager::disconnect();
+        $this->assertFalse(get_config('local_guardlms', 'servererrorsenabled'));
+        $this->assertFalse(get_config('local_guardlms', 'serversqlparams'));
 
         $this->assertFalse(connect_manager::is_connected());
         $this->assertFalse(connect_manager::is_auth_rejected());
@@ -289,5 +293,30 @@ final class connect_manager_test extends \advanced_testcase {
 
         $this->expectException(\moodle_exception::class);
         $manager->complete_connect(str_repeat('c', 64), 'thestate');
+    }
+
+    /**
+     * Replacing a connection directly must isolate both credentials and pending SQL reports.
+     */
+    public function test_change_website_resets_reports(): void {
+        global $DB;
+        $this->resetAfterTest();
+        set_config('websiteid', 1, 'local_guardlms');
+        set_config('servererrorsenabled', 1, 'local_guardlms');
+        set_config('serversqlparams', 1, 'local_guardlms');
+        set_config('sdkkey', 'old-site', 'local_guardlms');
+        set_config('connectstate', 'pending', 'local_guardlms');
+        set_config('connectstateexpires', time() + 600, 'local_guardlms');
+        $record = (object) ['qtype' => 1, 'sqltext' => 'SELECT ?', 'sqlparams' => 'old-value',
+            'error' => 1, 'info' => '', 'backtrace' => '', 'exectime' => 0.1, 'timelogged' => time()];
+        $id = $DB->insert_record('log_queries', $record);
+        $manager = new connect_manager($this->stub_client(['token' => 'fresh', 'website_id' => 2]));
+        $manager->complete_connect('test-code', 'pending');
+        $this->assertDebuggingCalled();
+        $this->assertSame('2', get_config('local_guardlms', 'websiteid'));
+        $this->assertFalse(get_config('local_guardlms', 'servererrorsenabled'));
+        $this->assertFalse(get_config('local_guardlms', 'serversqlparams'));
+        $this->assertFalse(get_config('local_guardlms', 'sdkkey'));
+        $this->assertGreaterThanOrEqual($id, (int) get_config('local_guardlms', 'serversqlcursor'));
     }
 }

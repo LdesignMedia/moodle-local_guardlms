@@ -101,12 +101,25 @@ class pusher {
 
         // A newer inventory can supersede this push even when authentication succeeded.
         $receipt = json_decode((string) $response, true);
-        if (($receipt['data']['stale'] ?? null) === true) {
+        $data = $receipt['data'] ?? null;
+        $siteid = (int) get_config('local_guardlms', 'websiteid');
+        if (
+            !is_array($data) || (array_key_exists('success', $receipt) && $receipt['success'] !== true)
+            || !is_int($data['website_id'] ?? null) || $data['website_id'] <= 0
+            || ($siteid && $data['website_id'] !== $siteid)
+            || (array_key_exists('stale', $data) && !is_bool($data['stale']))
+        ) {
+            throw new \moodle_exception('error:pushreceipt', 'local_guardlms');
+        }
+        if (!empty($data['stale'])) {
             connect_manager::note_auth_accepted();
             connect_manager::clear_site_url_mismatch();
             throw new \moodle_exception('error:pushstale', 'local_guardlms');
         }
 
+        if (!is_int($data['components_upserted'] ?? null) || $data['components_upserted'] < 0) {
+            throw new \moodle_exception('error:pushreceipt', 'local_guardlms');
+        }
         set_config('lastpush', time(), 'local_guardlms');
         set_config('lastpushstatus', $httpcode, 'local_guardlms');
         connect_manager::clear_site_url_mismatch();

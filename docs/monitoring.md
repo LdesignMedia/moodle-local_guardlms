@@ -9,6 +9,10 @@ script is injected through the Hooks API (`db/hooks.php`); on Moodle 3.9 to
 4.3 the legacy `before_standard_html_head` callback in `lib.php` does the same
 job. The output and its position in the page head are identical on both paths.
 
+The browser SDK must come from the GuardLMS dashboard or API over HTTPS.
+Production uses `dashboard.guardlms.com` and `api.guardlms.com`. Staging uses
+only `dashboard-staging.guardlms.com` and `api-staging.guardlms.com`.
+
 ### How it works
 
 1. Connect the site. The plugin fetches its monitoring key and the SDK
@@ -20,11 +24,11 @@ job. The output and its position in the page head are identical on both paths.
    trace, and a short trail of preceding page loads, network requests and
    console messages.
 
-The SDK settings are refreshed from GuardLMS when the site connects, when the
-plugin is upgraded, when the settings page is saved (through an ad hoc task on
-cron) and when the settings page is opened after a while, so changes made in
-the dashboard (sample rate, ignored errors, allowed domains, switching
-monitoring off) reach the site without touching Moodle. The settings page also
+A daily scheduled task refreshes SDK settings independently of inventory pushes.
+Opening the plugin settings after a day can also refresh stale configuration.
+The plugin keeps the previous configuration if a refresh fails. An invalid SDK
+script or missing HTTPS collection endpoint prevents browser monitoring and
+disables the test button. The settings page also
 has a **Refresh now** button and a **Send a test error** button to confirm the
 pipeline end to end.
 
@@ -88,14 +92,42 @@ An uncaught SQL exception with a matching committed native log is sent only via
 that log. Transactional exceptions are sent directly before core rolls back.
 
 Reports appear under **PHP** and **SQL** in the existing realtime error overview.
-Stack traces omit function arguments, and raw exception debuginfo is never
-transmitted. SQL errors do carry the executed statement and bound parameters as
-`sqlQuery`/`sqlParams` (parsed from debuginfo when debugging is on, otherwise from
-the native SQL log), plus the full request URL with query string, the request
-method and GET/POST parameters (`requestMethod`/`requestQuery`/`requestPost`), so
-the failing request is reproducible from the dashboard. Sensitive parameter names
-(`sesskey`, passwords, tokens, API keys) are masked by name, and password hashes
-and emails are redacted before sending.
+With server error reporting enabled, GuardLMS can receive the failing SQL
+statement in `customData.sqlQuery` from the native log or a database exception.
+For example, `SELECT id FROM mdl_user WHERE id = 42` becomes
+`SELECT id FROM mdl_user WHERE id = ?`. Table names, column names and named
+placeholders can remain visible. Avoid embedding personal data in identifiers.
+The plugin masks quoted and numeric values, removes comments and limits the
+result to 4,000 characters. It omits the statement when it cannot process the
+syntax, including backslashes and dollar-quoted strings, or the input exceeds 64 KiB.
+
+Server reports omit trace arguments, URL query strings and
+GET/POST fields. They can include a script path, HTTP method, redacted PHP
+message and stack trace. Database failures use a generic message.
+Avoid putting personal information into application error messages.
+
+Disconnecting or connecting to a different GuardLMS website resets the reporting
+choices and excludes queued SQL errors from the previous connection. Administrators
+must opt in again on the new website. Configuration enforced in config.php still applies.
+A batch is acknowledged only when the collector confirms every event was queued.
+Incomplete acknowledgements retry the batch, so duplicate occurrences are possible
+if the collector accepted some events before returning an incomplete response.
+
+### Optional SQL parameter values
+
+**Include SQL parameter values for debugging** is off by default, including on
+upgrade. Enable it alongside **Report PHP and SQL errors** only when authorised
+to share the data. A failed query such as `WHERE userid = ?` may then show the
+actual ID in GuardLMS under SQL parameters. This can help reproduce the failure.
+Values can include personal data, confidential content or secrets, even if a
+value originally came from a form. Screening cannot catch every sensitive value.
+
+The plugin sends eligible parameter lists as `customData.sqlParams` separately
+from the masked statement. It skips unrecognised formats, lists over 4,000 bytes,
+truncated queries and likely sensitive values such as email addresses or tokens.
+Enabling the checkbox excludes previously logged errors from parameter sharing.
+Turn it off when finished. Disabling it does not delete reports already delivered.
+
 Moodle's native `log_queries` table **does** store SQL text and parameters locally;
 its retention and cleanup remain the site administrator’s responsibility. Plugin delivery receipts store log IDs only.
 Native SQL logs contain no request URL or handled flag, so their reports use the

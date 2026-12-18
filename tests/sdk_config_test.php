@@ -272,6 +272,10 @@ final class sdk_config_test extends \advanced_testcase {
         // Injection continues deliberately: one failed refresh must not
         // silently kill a working install.
         $this->assertTrue(sdk_config::injection_allowed());
+
+        set_config('sdkurl', '', 'local_guardlms');
+        $this->assertFalse(sdk_config::injection_allowed());
+        $this->assertSame('sdk:backendunsupportedblocked', sdk_config::status()['headline']);
     }
 
     /**
@@ -431,7 +435,7 @@ final class sdk_config_test extends \advanced_testcase {
         require($CFG->dirroot . '/local/guardlms/version.php');
 
         $this->assertSame($plugin->release, sdk_config::PLUGIN_RELEASE);
-        $this->assertSame(2026121600, $plugin->version);
+        $this->assertSame(2026121801, $plugin->version);
         $this->assertSame(MATURITY_STABLE, $plugin->maturity);
         $this->assertSame(
             2020061500,
@@ -801,5 +805,45 @@ final class sdk_config_test extends \advanced_testcase {
         set_config('sdkanalytics', 1, 'local_guardlms');
         set_config('sdkanalyticsallowed', 0, 'local_guardlms');
         $this->assertFalse(sdk_config::analytics_active(), 'The plan does not include analytics.');
+    }
+
+    /**
+     * The status and self-test must agree with the renderer.
+     */
+    public function test_invalid_sdk_configuration_cannot_report_active(): void {
+        $this->resetAfterTest();
+        $this->set_up_healthy();
+        foreach (['', 'https://other.example/sdk.js'] as $url) {
+            set_config('sdkurl', $url, 'local_guardlms');
+            $this->assertSame('sdk:statusscript', sdk_config::status()['headline']);
+            $this->assertFalse(sdk_config::injection_allowed());
+        }
+        $this->set_up_healthy();
+        set_config('sdkerrorsendpoint', '', 'local_guardlms');
+        $this->assertSame('sdk:statusendpoint', sdk_config::status()['headline']);
+        $this->assertFalse(sdk_config::injection_allowed());
+    }
+
+    /**
+     * Expired settings can refresh even when the daily inventory task is disabled.
+     */
+    public function test_stale_sdk_refresh(): void {
+        global $CFG;
+        $this->resetAfterTest();
+        require_once($CFG->libdir . '/filelib.php');
+        $this->set_up_healthy();
+        set_config('enabled', 0, 'local_guardlms');
+        set_config('apikey', 'test-key', 'local_guardlms');
+        set_config('connectedat', time(), 'local_guardlms');
+        set_config('sdkrefreshedat', time() - 2 * DAYSECS, 'local_guardlms');
+        $this->assertTrue(sdk_config::should_bootstrap());
+        sdk_config::note_bootstrap_attempt();
+        $this->assertFalse(sdk_config::should_bootstrap());
+        \curl::mock_response(json_encode(['data' => $this->payload(['enabled' => false])]));
+        $task = \core\task\manager::get_scheduled_task(\local_guardlms\task\refresh_monitoring::class);
+        $this->expectOutputRegex('/configuration refreshed/');
+        $task->execute();
+        $this->assertFalse(sdk_config::backend_enabled());
+        $this->assertGreaterThan(time() - DAYSECS, sdk_config::refreshed_at());
     }
 }

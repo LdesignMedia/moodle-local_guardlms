@@ -285,7 +285,7 @@ if ($hassiteconfig) {
             // a warning, not information: the site is loading third-party
             // JavaScript the admin probably wants to stop.
             $alertclass = 'alert alert-info';
-            if (in_array($sdkstatus['row'], [2, 4, 5, 7], true)) {
+            if (in_array($sdkstatus['row'], [2, 4, 5, 7, 8], true)) {
                 $alertclass = 'alert alert-warning';
             } else if ($sdkstatus['row'] === 0) {
                 $alertclass = 'alert alert-success';
@@ -390,6 +390,15 @@ if ($hassiteconfig) {
         );
         $servererrors->set_updatedcallback([\local_guardlms\local\server_errors::class, 'settings_updated']);
         $settings->add($servererrors);
+
+        $sqlparams = new admin_setting_configcheckbox(
+            'local_guardlms/serversqlparams',
+            get_string('settings:serversqlparams', 'local_guardlms'),
+            get_string('settings:serversqlparams_desc', 'local_guardlms'),
+            0
+        );
+        $sqlparams->set_updatedcallback([\local_guardlms\local\server_errors::class, 'params_updated']);
+        $settings->add($sqlparams);
 
         // Everything below is advanced: an end user only needs the button above.
         // The apikey and the verification token are connection internals written

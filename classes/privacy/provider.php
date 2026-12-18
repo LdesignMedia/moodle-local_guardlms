@@ -44,11 +44,12 @@ use core_privacy\local\request\userlist;
  * viewport and session identifiers and error stack traces to GuardLMS. Under
  * GDPR those are online identifiers plus behavioural data, so the transfer has
  * to be declared even though this browser data is not retained locally.
- * Server reporting also enables core log_queries (SQL text/parameters stay in
- * Moodle); only redacted errors and argument-free stack traces are sent.
+ * Server reporting enables core log_queries and sends redacted errors, argument-free
+ * traces and SQL statements with masked literals. Bound values may contain personal
+ * data and require a second opt-in. Request fields are not collected as such.
  *
- * What is deliberately NOT sent bounds that declaration: setUser() is never
- * called, so no name, email or user id leaves the site; interaction
+ * Browser monitoring does not attach Moodle identity data: setUser() is never
+ * called. Interaction
  * breadcrumbs are off, so no click or form selectors are collected; and
  * collectUserIp is false. See head_injector::sdk_init_config().
  */
@@ -73,6 +74,8 @@ class provider implements core_userlist_provider, metadata_provider, request_pro
         return $collection->add_external_location_link('guardlms', [
             'pageurl' => 'privacy:metadata:guardlms:pageurl',
             'referrerurl' => 'privacy:metadata:guardlms:referrerurl',
+            'sqlparams' => 'privacy:metadata:guardlms:sqlparams',
+            'sqlquery' => 'privacy:metadata:guardlms:sqlquery',
             'useragent' => 'privacy:metadata:guardlms:useragent',
             'sessionid' => 'privacy:metadata:guardlms:sessionid',
             'errordetails' => 'privacy:metadata:guardlms:errordetails',

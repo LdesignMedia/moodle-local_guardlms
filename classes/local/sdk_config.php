@@ -49,7 +49,7 @@ class sdk_config {
      * emitted appVersion is load-bearing for the backend's platform alert
      * (it matches ^(wordpress|moodle)-) and must not drift silently.
      */
-    public const PLUGIN_RELEASE = '1.13.0';
+    public const PLUGIN_RELEASE = '1.13.1';
 
     /** @var int Seconds between two synchronous bootstrap attempts from the settings page. */
     public const BOOTSTRAP_THROTTLE = 300;
@@ -359,7 +359,7 @@ class sdk_config {
             return false;
         }
 
-        if (self::has_payload() || self::backend_unsupported()) {
+        if (self::refreshed_at() > time() - DAYSECS || self::backend_unsupported()) {
             return false;
         }
 
@@ -477,7 +477,18 @@ class sdk_config {
             && self::backend_enabled()
             && self::subscription_active()
             && self::key() !== ''
-            && self::script_url() !== '';
+            && head_injector::script_src() !== ''
+            && self::valid_errors_endpoint();
+    }
+
+    /**
+     * Check that the SDK has an HTTPS destination before advertising collection.
+     *
+     * @return bool Whether the error endpoint is usable
+     */
+    private static function valid_errors_endpoint(): bool {
+        $endpoint = self::errors_endpoint();
+        return stripos($endpoint, 'https://') === 0 && clean_param($endpoint, PARAM_URL) === $endpoint;
     }
 
     /**
@@ -492,7 +503,7 @@ class sdk_config {
     /**
      * Resolve §5.3 to exactly one headline plus any advisories.
      *
-     * The precedence chain is 2 -> 5 -> 4 -> 7 -> 1. Rows 6 and 3 are
+     * The precedence chain is 2 -> 5 -> 4 -> 7 -> 1 -> 8. Rows 6 and 3 are
      * non-exclusive advisories: they render in addition to the headline,
      * because a domain mismatch or a missing analytics entitlement is worth
      * saying even on an otherwise healthy site.
@@ -522,16 +533,9 @@ class sdk_config {
                 return $status;
             }
 
-            // Monitoring is switched on, so the SDK is still loading on every
-            // page from the payload already stored. Hiding the section here
-            // would take away the only control for turning that off, leaving
-            // third-party JavaScript running with no way to stop it - which is
-            // how a backend that starts answering 404 would strand a live site.
-            // Injection is deliberately NOT suppressed: one failed refresh must
-            // not silently kill a working install. Say what is happening and
-            // leave the toggle usable.
+            // Keep the toggle available when the last known configuration can still load.
             $status['row'] = 2;
-            $status['headline'] = 'sdk:backendunsupportedactive';
+            $status['headline'] = self::injection_allowed() ? 'sdk:backendunsupportedactive' : 'sdk:backendunsupportedblocked';
 
             return $status;
         }
@@ -595,6 +599,12 @@ class sdk_config {
                 ? 'sdk:statusnokey'
                 : 'sdk:statusnotconnected';
 
+            return $status;
+        }
+
+        if (head_injector::script_src() === '' || !self::valid_errors_endpoint()) {
+            $status['row'] = 8;
+            $status['headline'] = head_injector::script_src() === '' ? 'sdk:statusscript' : 'sdk:statusendpoint';
             return $status;
         }
 
