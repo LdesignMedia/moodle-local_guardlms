@@ -187,6 +187,26 @@ final class sdk_tags_test extends \advanced_testcase {
     }
 
     /**
+     * Allow the provisioned API host only for the corresponding environment.
+     */
+    public function test_sdk_environment_origins(): void {
+        $this->resetAfterTest();
+        $this->set_up_injectable();
+        $production = 'https://api.guardlms.com/sdk/guardlms.min.js';
+        $staging = 'https://api-staging.guardlms.com/sdk/guardlms.min.js';
+        set_config('sdkurl', $production, 'local_guardlms');
+        $this->assertSame($production, head_injector::script_src());
+        set_config('sdkurl', $staging, 'local_guardlms');
+        $this->assertSame('', head_injector::script_src());
+        set_config('baseurl', 'https://dashboard-staging.guardlms.com', 'local_guardlms');
+        $this->assertSame($staging, head_injector::script_src());
+        set_config('sdkurl', $production, 'local_guardlms');
+        $this->assertSame('', head_injector::script_src());
+        set_config('sdkurl', 'https://api-staging.guardlms.com.example.org/sdk.js', 'local_guardlms');
+        $this->assertSame('', head_injector::script_src());
+    }
+
+    /**
      * E3: the src survives clean_param(PARAM_URL) unchanged, cache buster included.
      */
     public function test_script_src_survives_clean_param(): void {

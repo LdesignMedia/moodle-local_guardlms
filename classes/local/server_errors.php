@@ -662,6 +662,22 @@ REGEX;
     }
 
     /**
+     * Grouped errors merge custom fields. Explicitly clear any previous SQL values
+     * when the latest occurrence has no query or permission to include bindings.
+     *
+     * @param array $events Events to transmit
+     * @return array Ingest request
+     */
+    protected static function payload(array $events): array {
+        foreach ($events as $index => $event) {
+            if ($event['type'] === 'sql') {
+                $events[$index]['customData'] = ($event['customData'] ?? []) + ['sqlQuery' => null, 'sqlParams' => null];
+            }
+        }
+        return ['errors' => $events];
+    }
+
+    /**
      * Bounded, database-independent transport, also safe after a database connection failure.
      * @param array $events Ingest events.
      * @return bool Whether the backend accepted the batch.
@@ -673,7 +689,7 @@ REGEX;
         }
         curl_setopt_array($curl, [
             CURLOPT_POST => true,
-            CURLOPT_POSTFIELDS => json_encode(['errors' => $events], JSON_INVALID_UTF8_SUBSTITUTE),
+            CURLOPT_POSTFIELDS => json_encode(self::payload($events), JSON_INVALID_UTF8_SUBSTITUTE),
             CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'X-SDK-Key: ' . $this->key, 'Origin: ' . $this->origin],
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_FOLLOWLOCATION => false,

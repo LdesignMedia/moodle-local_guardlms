@@ -134,6 +134,36 @@ final class server_errors_test extends \advanced_testcase {
     }
 
     /**
+     * The grouped dashboard merges fields rather than replacing the entire SQL context.
+     */
+    public function test_sql_payload_clears_previous_values(): void {
+        $reporter = new class extends server_errors {
+            /**
+             * Inspect the final request before encoding.
+             *
+             * @param array $events Test events
+             * @return array Request
+             */
+            public function request(array $events): array {
+                return self::payload($events);
+            }
+        };
+        $php = ['type' => 'php'];
+        $query = ['sqlQuery' => 'SELECT ?', 'requestMethod' => 'POST'];
+        $values = $query + ['sqlParams' => 'example'];
+        $events = $reporter->request([
+            ['type' => 'sql', 'customData' => $values],
+            ['type' => 'sql', 'customData' => $query],
+            ['type' => 'sql'],
+            $php,
+        ])['errors'];
+        $this->assertSame($values, $events[0]['customData']);
+        $this->assertSame($query + ['sqlParams' => null], $events[1]['customData']);
+        $this->assertSame(['sqlQuery' => null, 'sqlParams' => null], $events[2]['customData']);
+        $this->assertSame($php, $events[3]);
+    }
+
+    /**
      * Both switches are required. The masked statement stays separate from its values.
      */
     public function test_sql_parameter_consent(): void {

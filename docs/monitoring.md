@@ -9,7 +9,9 @@ script is injected through the Hooks API (`db/hooks.php`); on Moodle 3.9 to
 4.3 the legacy `before_standard_html_head` callback in `lib.php` does the same
 job. The output and its position in the page head are identical on both paths.
 
-The browser SDK must come from https://dashboard.guardlms.com/. Other script origins are rejected.
+The browser SDK must come from the GuardLMS dashboard or API over HTTPS.
+Production uses `dashboard.guardlms.com` and `api.guardlms.com`. Staging uses
+only `dashboard-staging.guardlms.com` and `api-staging.guardlms.com`.
 
 ### How it works
 

@@ -221,13 +221,21 @@ class head_injector {
             return '';
         }
 
-        // Pin the complete HTTPS origin, including the boundary before the path.
-        $prefix = config::DEFAULT_BASEURL . '/';
-        if (strncasecmp($url, $prefix, strlen($prefix)) !== 0 || $url !== sdk_config::script_url()) {
+        if ($url !== sdk_config::script_url()) {
             return '';
         }
 
-        return $url;
+        // The dashboard provisions the SDK from its API host. Keep staging isolated.
+        $staging = ['https://dashboard-staging.guardlms.com', 'https://api-staging.guardlms.com'];
+        $origins = in_array(config::baseurl(), $staging, true)
+            ? $staging : [config::DEFAULT_BASEURL, 'https://api.guardlms.com'];
+        foreach ($origins as $origin) {
+            $prefix = $origin . '/';
+            if (strncasecmp($url, $prefix, strlen($prefix)) === 0) {
+                return $url;
+            }
+        }
+        return '';
     }
 
     /**
