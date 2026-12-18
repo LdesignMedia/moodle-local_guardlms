@@ -94,6 +94,8 @@ final class privacy_provider_test extends \advanced_testcase {
             'referrerurl',
             'scrolldepth',
             'sessionid',
+            'sqlparams',
+            'sqlquery',
             'useragent',
         ], $fields);
     }

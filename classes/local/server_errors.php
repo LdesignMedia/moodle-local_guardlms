@@ -48,6 +48,8 @@ class server_errors {
     private string $origin;
     /** @var string Application release. */
     private string $appversion;
+    /** @var bool Explicit permission to send bound SQL values for this request. */
+    private bool $includeparams;
     /** @var int Request start, used to match native SQL failures. */
     private int $started;
     /** @var string Bounded response fragment for Moodle's standard AJAX endpoint. */
@@ -63,6 +65,8 @@ class server_errors {
     public function __construct() {
         global $CFG;
         $this->started = time();
+        $this->includeparams = get_config('local_guardlms', 'servererrorsenabled')
+            && get_config('local_guardlms', 'serversqlparams');
         $this->observed = new \SplObjectStorage();
         $this->key = sdk_config::key();
         $this->endpoint = sdk_config::errors_endpoint();
@@ -139,6 +143,54 @@ class server_errors {
         global $DB;
         set_config('serversqlcursor', (int) $DB->get_field_sql('SELECT MAX(id) FROM {log_queries}'), 'local_guardlms');
         $DB->delete_records('local_guardlms_sql_sent');
+        self::params_updated();
+    }
+
+    /**
+     * Keep parameter consent separate from the delivery cursor so pending errors are still delivered.
+     */
+    public static function params_updated(): void {
+        global $DB;
+        if (get_config('local_guardlms', 'serversqlparams') && get_config('local_guardlms', 'servererrorsenabled')) {
+            $cursor = (int) $DB->get_field_sql('SELECT MAX(id) FROM {log_queries}');
+            set_config('serverparamcursor', $cursor, 'local_guardlms');
+        } else {
+            unset_config('serverparamcursor', 'local_guardlms');
+        }
+        // A settings request that started with consent must respect revocation during shutdown.
+        if (self::$instance !== null) {
+            self::$instance->includeparams = false;
+        }
+    }
+
+    /**
+     * Send only bounded, flat Moodle parameter exports alongside a recognised query.
+     * Screening is best effort. Positional parameters can still contain personal data.
+     *
+     * @param array $event Outgoing report
+     * @param string $params Moodle's var_export of the bindings
+     */
+    private static function add_sql_params(array &$event, string $params): void {
+        $query = $event['customData']['sqlQuery'] ?? '';
+        if ($query === '' || strlen($query) >= 4000 || strlen($params) > 4000 || $params === '') {
+            return;
+        }
+        // Never reconstruct native log values as executable PHP.
+        $format = <<<'REGEX'
+~\Aarray \(\s*(?:(?:\d+|'[a-zA-Z0-9_:]+') => (?:NULL|true|false|-?[\d.eE+-]+|'(?:[^'\\]++|\\['\\])*'),\s*)+\)\z~
+REGEX;
+        if (preg_match($format, $params) !== 1) {
+            return;
+        }
+        $sensitive = '/password|passwd|secret|token|api_?key|authorization|sesskey|nonce|bearer\s|cookie|private.key/i';
+        if (preg_match($sensitive, $query . "\n" . $params)) {
+            return;
+        }
+        // Suppress the whole list for likely email addresses, password hashes or opaque credentials.
+        if (preg_match('/@|\$2[aby]\$|\$argon2|[a-z0-9_+-]{32,}/i', $params)) {
+            return;
+        }
+        $event['customData']['sqlParams'] = $params;
     }
 
     /**
@@ -413,6 +465,9 @@ class server_errors {
         $event['stackTrace'] = self::scrub($stack, 10000);
         if ($exception instanceof \dml_exception && is_string($exception->sql ?? null)) {
             self::add_sql_query($event, $exception->sql);
+            if ($this->includeparams && !empty($exception->params) && is_array($exception->params)) {
+                self::add_sql_params($event, var_export($exception->params, true));
+            }
         }
         return $event;
     }
@@ -486,12 +541,15 @@ REGEX;
             }
             // Receipts rather than a moving MAX(id) cursor: a long transaction may
             // commit an older ID after a newer request has already been delivered.
+            $boundary = get_config('local_guardlms', 'serverparamcursor');
+            $withparams = $this->includeparams && $boundary !== false;
+            $paramfield = $withparams ? ', q.sqlparams' : '';
             $logs = $DB->get_records_sql(
-                'SELECT q.id, q.sqltext, q.backtrace, q.timelogged
+                "SELECT q.id, q.sqltext, q.backtrace, q.timelogged{$paramfield}
                    FROM {log_queries} q
               LEFT JOIN {local_guardlms_sql_sent} s ON s.logid = q.id
                   WHERE q.id > ? AND q.error = 1 AND s.id IS NULL
-               ORDER BY q.id ASC',
+               ORDER BY q.id ASC",
                 [(int) $cursor],
                 0,
                 50
@@ -516,6 +574,9 @@ REGEX;
                 // Core log_queries has no request URL or handled flag; do not invent them.
                 unset($event['customData']);
                 self::add_sql_query($event, (string) $log->sqltext);
+                if ($withparams && $log->id > (int) $boundary) {
+                    self::add_sql_params($event, (string) $log->sqlparams);
+                }
                 $event['pageUrl'] = $this->siteurl;
                 $event['context'] = 'Moodle SQL error log';
                 $events[] = $event;

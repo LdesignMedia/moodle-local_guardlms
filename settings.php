@@ -391,6 +391,15 @@ if ($hassiteconfig) {
         $servererrors->set_updatedcallback([\local_guardlms\local\server_errors::class, 'settings_updated']);
         $settings->add($servererrors);
 
+        $sqlparams = new admin_setting_configcheckbox(
+            'local_guardlms/serversqlparams',
+            get_string('settings:serversqlparams', 'local_guardlms'),
+            get_string('settings:serversqlparams_desc', 'local_guardlms'),
+            0
+        );
+        $sqlparams->set_updatedcallback([\local_guardlms\local\server_errors::class, 'params_updated']);
+        $settings->add($sqlparams);
+
         // Everything below is advanced: an end user only needs the button above.
         // The apikey and the verification token are connection internals written
         // by the connect flow (connect_manager::complete_connect) and are never

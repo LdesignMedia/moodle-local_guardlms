@@ -99,10 +99,25 @@ The plugin masks quoted and numeric values, removes comments and limits the
 result to 4,000 characters. It omits the statement when it cannot process the
 syntax, including backslashes and dollar-quoted strings, or the input exceeds 64 KiB.
 
-Server reports omit trace arguments, bound parameters, URL query strings and
+Server reports omit trace arguments, URL query strings and
 GET/POST fields. They can include a script path, HTTP method, redacted PHP
 message and stack trace. Database failures use a generic message.
 Avoid putting personal information into application error messages.
+
+### Optional SQL parameter values
+
+**Include SQL parameter values for debugging** is off by default, including on
+upgrade. Enable it alongside **Report PHP and SQL errors** only when authorised
+to share the data. A failed query such as `WHERE userid = ?` may then show the
+actual ID in GuardLMS under SQL parameters. This can help reproduce the failure.
+Values can include personal data, confidential content or secrets, even if a
+value originally came from a form. Screening cannot catch every sensitive value.
+
+The plugin sends eligible parameter lists as `customData.sqlParams` separately
+from the masked statement. It skips unrecognised formats, lists over 4,000 bytes,
+truncated queries and likely sensitive values such as email addresses or tokens.
+Enabling the checkbox excludes previously logged errors from parameter sharing.
+Turn it off when finished. Disabling it does not delete reports already delivered.
 
 Moodle's native `log_queries` table **does** store SQL text and parameters locally;
 its retention and cleanup remain the site administrator’s responsibility. Plugin delivery receipts store log IDs only.

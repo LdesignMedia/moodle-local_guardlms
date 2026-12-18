@@ -142,3 +142,16 @@ Feature: Real-time monitoring settings tell an admin what is going on
     Then I should see "Could not resolve host dashboard.guardlms.com"
     And I should see "Last successful refresh:"
     And I should not see "No successful refresh yet."
+
+  Scenario: SQL parameter sharing requires an additional choice after the warning
+    When I navigate to "Plugins > Local plugins > GuardLMS" in site administration
+    Then I should see "SQL values may contain personal or confidential data"
+    And the field "Include SQL parameter values for debugging" matches value "0"
+    When I set the field "Report PHP and SQL errors" to "1"
+    And I press "Save changes"
+    And I navigate to "Plugins > Local plugins > GuardLMS" in site administration
+    Then the field "Include SQL parameter values for debugging" matches value "0"
+    When I set the field "Include SQL parameter values for debugging" to "1"
+    And I press "Save changes"
+    And I navigate to "Plugins > Local plugins > GuardLMS" in site administration
+    Then the field "Include SQL parameter values for debugging" matches value "1"

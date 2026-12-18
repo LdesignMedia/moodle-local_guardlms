@@ -134,6 +134,84 @@ final class server_errors_test extends \advanced_testcase {
     }
 
     /**
+     * Both switches are required. The masked statement stays separate from its values.
+     */
+    public function test_sql_parameter_consent(): void {
+        $error = new \dml_read_exception('private', 'SELECT id FROM mdl_user WHERE id = ?', [12345]);
+        foreach ([[0, 0], [1, 0], [0, 1], [1, 1], [1, 0]] as [$server, $params]) {
+            set_config('servererrorsenabled', $server, 'local_guardlms');
+            set_config('serversqlparams', $params, 'local_guardlms');
+            server_errors::params_updated();
+            $event = $this->reporter()->exception_event($error, false);
+            $this->assertSame('SELECT id FROM mdl_user WHERE id = ?', $event['customData']['sqlQuery']);
+            if ($server && $params) {
+                $this->assertSame(var_export([12345], true), $event['customData']['sqlParams']);
+            } else {
+                $this->assertArrayNotHasKey('sqlParams', $event['customData']);
+            }
+        }
+    }
+
+    /**
+     * Even with permission, suppress sensitive, oversized or unrecognised bindings.
+     */
+    public function test_sql_parameter_screening(): void {
+        set_config('servererrorsenabled', 1, 'local_guardlms');
+        set_config('serversqlparams', 1, 'local_guardlms');
+        server_errors::params_updated();
+        $reporter = $this->reporter();
+        $cases = [
+            ['SELECT ?', ['test@example.org']],
+            ['SELECT ?', ['token' => 'private']],
+            ['UPDATE mdl_user SET password = ?', ['private']],
+            ['SELECT ?', [str_repeat('x', 4096)]],
+            ['SELECT ?', [['nested']]],
+            ['SELECT $$private$$', [123]],
+            ['SELECT ?', []],
+        ];
+        foreach ($cases as [$statement, $values]) {
+            $error = new \dml_write_exception('private', $statement, $values);
+            $event = $reporter->exception_event($error, false);
+            $this->assertArrayNotHasKey('sqlParams', $event['customData'] ?? []);
+        }
+    }
+
+    /**
+     * Opt-in must not add bindings to older queued errors or discard pending deliveries.
+     */
+    public function test_native_parameter_boundary(): void {
+        global $DB;
+        set_config('servererrorsenabled', 1, 'local_guardlms');
+        server_errors::settings_updated();
+        server_errors::force_sql_logging();
+        foreach (['earlier', 'current', 'disabled'] as $value) {
+            if ($value !== 'earlier') {
+                set_config('serversqlparams', (int) ($value === 'current'), 'local_guardlms');
+                server_errors::params_updated();
+            }
+            try {
+                $DB->get_records_sql('SELECT * FROM {guardlms_nonexistent_table} WHERE name = ?', [$value]);
+                $this->fail('Expected SQL failure.');
+            } catch (\dml_exception $exception) {
+                $this->assertNotEmpty($exception->getTrace());
+            }
+            if ($value === 'earlier') {
+                continue;
+            }
+            $reporter = $this->reporter();
+            $reporter->flush_sql_logs();
+            $batch = $reporter->batches[0];
+            $this->assertArrayNotHasKey('sqlParams', $batch[0]['customData']);
+            if ($value === 'current') {
+                $this->assertCount(2, $batch);
+                $this->assertStringContainsString('current', $batch[1]['customData']['sqlParams']);
+            } else {
+                $this->assertCount(1, $batch);
+            }
+        }
+    }
+
+    /**
      * Only the structured SQL field is eligible for reporting.
      */
     public function test_sql_statement_without_values(): void {
