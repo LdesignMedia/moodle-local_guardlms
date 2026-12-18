@@ -101,8 +101,13 @@ The plugin masks quoted and numeric values, removes comments and limits the
 result to 4,000 characters. It omits the statement when it cannot process the
 syntax, including backslashes and dollar-quoted strings, or the input exceeds 64 KiB.
 
-Server reports omit trace arguments, URL query strings and
-GET/POST fields. They can include a script path, HTTP method, redacted PHP
+With server error reporting enabled, web errors include the HTTP method,
+script URL with a filtered query, and filtered GET and POST fields. Each set
+is limited to 50 fields and 2,000 bytes of JSON. Common credential fields are
+masked, including nested fields. Filtering can miss personal or confidential
+values. Review this setting before upgrading if reporting is already enabled.
+No raw request body, uploaded files or trace arguments are attached. Imported
+SQL logs have no associated request. Reports can include a redacted PHP
 message and stack trace. Database failures use a generic message.
 Avoid putting personal information into application error messages.
 

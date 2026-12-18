@@ -92,6 +92,7 @@ final class privacy_provider_test extends \advanced_testcase {
             'pageurl',
             'pageviews',
             'referrerurl',
+            'requestfields',
             'scrolldepth',
             'sessionid',
             'sqlparams',

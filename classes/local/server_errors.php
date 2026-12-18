@@ -112,7 +112,7 @@ class server_errors {
             $script = $_SERVER['SCRIPT_NAME'] ?? '';
             if (preg_match('~/lib/ajax/service(?:-nologin)?\.php$~', $script)) {
                 // The core AJAX dispatcher catches exceptions itself. Observe only
-                // its JSON error envelope; never inspect request arguments or success data.
+                // its JSON error envelope; never inspect the raw request body or success data.
                 ob_start([$reporter, 'observe_ajax_output'], 16384);
             }
         } catch (\Throwable $ignored) {
@@ -556,7 +556,7 @@ REGEX;
             );
             $events = [];
             foreach ($logs as $log) {
-                $event = $this->base_event();
+                $event = $this->base_event(false);
                 $event['type'] = 'sql';
                 $event['message'] = 'Database query failed';
                 $event['errorClass'] = 'dml_exception';
@@ -572,12 +572,10 @@ REGEX;
                 }
                 $event['timestamp'] = gmdate('c', (int) $log->timelogged);
                 // Core log_queries has no request URL or handled flag; do not invent them.
-                unset($event['customData']);
                 self::add_sql_query($event, (string) $log->sqltext);
                 if ($withparams && $log->id > (int) $boundary) {
                     self::add_sql_params($event, (string) $log->sqlparams);
                 }
-                $event['pageUrl'] = $this->siteurl;
                 $event['context'] = 'Moodle SQL error log';
                 $events[] = $event;
             }
@@ -595,12 +593,14 @@ REGEX;
     }
 
     /**
-     * Keep only the script path and a known HTTP method. Never read query or form data.
+     * Attach filtered request details only to errors from the current web request.
+     *
+     * @param bool $current Whether the event belongs to this request
      *
      * @return array Base event.
      */
-    private function base_event(): array {
-        $iscli = defined('CLI_SCRIPT') && CLI_SCRIPT;
+    private function base_event(bool $current = true): array {
+        $iscli = !$current || (defined('CLI_SCRIPT') && CLI_SCRIPT);
         $path = $iscli ? '' : (string) ($_SERVER['SCRIPT_NAME'] ?? '');
         $method = $iscli ? '' : (string) ($_SERVER['REQUEST_METHOD'] ?? '');
         $event = [
@@ -611,9 +611,70 @@ REGEX;
             'context' => 'Moodle server',
         ];
         if (in_array($method, ['GET', 'POST', 'HEAD', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'], true)) {
-            $event['customData'] = ['requestMethod' => $method];
+            $event = $this->with_request($event, $method, $_GET, $_POST);
         }
         return $event;
+    }
+
+    /**
+     * Rebuild the query from the same filtered fields used for tracing. Never append raw QUERY_STRING.
+     *
+     * @param array $event Base event
+     * @param string $method HTTP method
+     * @param array $get Parsed query parameters
+     * @param array $post Parsed form fields
+     * @return array Event with request context
+     */
+    protected function with_request(array $event, string $method, array $get, array $post): array {
+        $event['customData']['requestMethod'] = $method;
+        foreach (['requestQuery' => $get, 'requestPost' => $post] as $field => $params) {
+            $remaining = 50;
+            $clean = self::filter_fields($params, $remaining);
+            $json = json_encode($clean, JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_SLASHES);
+            while ($clean && strlen($json) > 2000) {
+                array_pop($clean);
+                $json = json_encode($clean, JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_SLASHES);
+            }
+            // Clear previous values when the dashboard groups repeated failures.
+            $event['customData'][$field] = $clean ? $json : null;
+            if ($field === 'requestQuery' && $clean) {
+                $query = http_build_query($clean, '', '&', PHP_QUERY_RFC3986);
+                $event['pageUrl'] = substr($event['pageUrl'] . '?' . $query, 0, 1000);
+            }
+        }
+        return $event;
+    }
+
+    /**
+     * Bound processing across nested Moodle forms and mask credentials before encoding.
+     *
+     * @param array $fields Parsed request parameters
+     * @param int $remaining Shared field budget
+     * @param int $depth Nesting level
+     * @return array Filtered fields
+     */
+    private static function filter_fields(array $fields, int &$remaining, int $depth = 0): array {
+        $clean = [];
+        foreach ($fields as $key => $value) {
+            if ($remaining-- <= 0) {
+                break;
+            }
+            $name = (string) $key;
+            if (strlen($name) > 100 || !preg_match('/^[a-zA-Z0-9_.:-]+$/D', $name)) {
+                continue;
+            }
+            $sensitive = '/pass|pwd|secret|token|key|auth|nonce|csrf|credential|private|cookie|session|signature|^code$/i';
+            if (preg_match($sensitive, $name)) {
+                $clean[$key] = '[redacted]';
+            } else if (is_array($value) && $depth < 3) {
+                $clean[$key] = self::filter_fields($value, $remaining, $depth + 1);
+            } else if (is_scalar($value)) {
+                $text = (string) $value;
+                $clean[$key] = strlen($text) > 2000 || preg_match('/^\s*[\[{]|bearer\s+|:\/\//i', $text)
+                    ? '[redacted]' : self::scrub($text, 200);
+            }
+        }
+        return $clean;
     }
 
     /**

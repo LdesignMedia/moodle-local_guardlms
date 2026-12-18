@@ -46,7 +46,7 @@ use core_privacy\local\request\userlist;
  * to be declared even though this browser data is not retained locally.
  * Server reporting enables core log_queries and sends redacted errors, argument-free
  * traces and SQL statements with masked literals. Bound values may contain personal
- * data and require a second opt-in. Request fields are not collected as such.
+ * data and require a second opt-in. Web errors include filtered GET and POST fields.
  *
  * Browser monitoring does not attach Moodle identity data: setUser() is never
  * called. Interaction
@@ -74,6 +74,7 @@ class provider implements core_userlist_provider, metadata_provider, request_pro
         return $collection->add_external_location_link('guardlms', [
             'pageurl' => 'privacy:metadata:guardlms:pageurl',
             'referrerurl' => 'privacy:metadata:guardlms:referrerurl',
+            'requestfields' => 'privacy:metadata:guardlms:requestfields',
             'sqlparams' => 'privacy:metadata:guardlms:sqlparams',
             'sqlquery' => 'privacy:metadata:guardlms:sqlquery',
             'useragent' => 'privacy:metadata:guardlms:useragent',
