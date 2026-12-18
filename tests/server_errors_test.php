@@ -126,24 +126,58 @@ final class server_errors_test extends \advanced_testcase {
         $event = $reporter->batches[0][0];
         $this->assertSame('sql', $event['type']);
         $this->assertNotEmpty($event['stackTrace']);
-        $this->assertArrayNotHasKey('customData', $event);
-        $this->assertStringNotContainsString('guardlms_nonexistent_table', json_encode($event));
+        $this->assertStringContainsString('guardlms_nonexistent_table', $event['customData']['sqlQuery']);
+        $this->assertArrayNotHasKey('sqlParams', $event['customData']);
         $this->assertStringNotContainsString('private-value', json_encode($event));
         $reporter->flush_sql_logs();
         $this->assertCount(1, $reporter->batches);
     }
 
     /**
-     * Database debug details must not reach direct reports or chained exceptions.
+     * Only the structured SQL field is eligible for reporting.
      */
-    public function test_sql_details_stay_local(): void {
-        $exception = new \dml_read_exception('private-details', 'SELECT privatecolumn', ['private-value']);
+    public function test_sql_statement_without_values(): void {
+        $sql = "SELECT id2 FROM mdl_user WHERE id = ? AND note = 'O''Brien' AND score > -3_000.4e+5 /* private */";
+        $exception = new \dml_read_exception('private-details', $sql, ['private-value']);
         $reporter = $this->reporter();
-        foreach ([$exception, new \RuntimeException('Wrapper', 0, $exception)] as $error) {
-            $event = $reporter->exception_event($error, true);
-            $this->assertStringNotContainsString('private', json_encode($event));
+        $event = $reporter->exception_event($exception, true);
+        $this->assertSame(
+            ['sqlQuery' => 'SELECT id2 FROM mdl_user WHERE id = ? AND note = ? AND score > -?'],
+            $event['customData']
+        );
+        $this->assertStringNotContainsString('private', json_encode($event));
+        $wrapped = $reporter->exception_event(new \RuntimeException('Wrapper', 0, $exception), true);
+        $this->assertStringNotContainsString('private', json_encode($wrapped));
+        $this->assertArrayNotHasKey('customData', $wrapped);
+
+        $sql = 'UPDATE mdl_user SET name = "private", score = 0xff WHERE id = $1 -- private';
+        $event = $reporter->exception_event(new \dml_write_exception('private', $sql, [12345]), false);
+        $this->assertSame(['sqlQuery' => 'UPDATE mdl_user SET name = ?, score = ? WHERE id = $1'], $event['customData']);
+        $this->assertStringNotContainsString('private', json_encode($event));
+    }
+
+    /**
+     * Unsupported syntax must never result in sending raw SQL.
+     */
+    public function test_ambiguous_sql_is_omitted(): void {
+        $reporter = $this->reporter();
+        foreach (["SELECT 'private", 'SELECT $$private$$', 'SELECT /* private', "SELECT 'a\\'private'", ''] as $sql) {
+            $event = $reporter->exception_event(new \dml_read_exception('private', $sql), false);
             $this->assertArrayNotHasKey('customData', $event);
+            $this->assertStringNotContainsString('private', json_encode($event));
         }
+    }
+
+    /**
+     * Limit the payload after masking and reject oversized inputs.
+     */
+    public function test_sql_size_limits(): void {
+        $reporter = $this->reporter();
+        $sql = 'SELECT ' . str_repeat('id, ', 1200) . 'name FROM mdl_user';
+        $event = $reporter->exception_event(new \dml_read_exception('private', $sql), false);
+        $this->assertSame(substr($sql, 0, 4000), $event['customData']['sqlQuery']);
+        $event = $reporter->exception_event(new \dml_read_exception('private', str_repeat($sql, 15)), false);
+        $this->assertArrayNotHasKey('customData', $event);
     }
 
     /**
@@ -326,6 +360,7 @@ final class server_errors_test extends \advanced_testcase {
         $this->assertCount(1, $reporter->batches);
         $this->assertSame('sql', $reporter->batches[0][0]['type']);
         $this->assertFalse($reporter->batches[0][0]['handled']);
+        $this->assertStringContainsString('guardlms_nonexistent_table', $reporter->batches[0][0]['customData']['sqlQuery']);
     }
     /**
      * The AJAX dispatcher returns caught failures instead of calling the global handler.

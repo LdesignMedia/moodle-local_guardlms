@@ -411,7 +411,51 @@ class server_errors {
             $previous = $previous->getPrevious();
         }
         $event['stackTrace'] = self::scrub($stack, 10000);
+        if ($exception instanceof \dml_exception && is_string($exception->sql ?? null)) {
+            self::add_sql_query($event, $exception->sql);
+        }
         return $event;
+    }
+
+    /**
+     * Keep the statement shape without parsing driver messages or exported parameters.
+     * Omit ambiguous dialect syntax instead of falling back to unfiltered SQL.
+     *
+     * @param array $event Outgoing error report
+     * @param string $sql Statement from Moodle's structured SQL field
+     */
+    private static function add_sql_query(array &$event, string $sql): void {
+        if ($sql === '' || strlen($sql) > 65536 || strpos($sql, '\\') !== false) {
+            return;
+        }
+
+        // Match every byte in order. Never resume after unrecognised or unterminated input.
+        $pattern = <<<'REGEX'
+~\G(?:
+    (?<comment> /\*(?:(?!/\*|\*/).)*\*/ | --[^\r\n]* )
+  | (?<literal> '(?:[^']++|'')*' | "(?:[^"]++|"")*" | \x60(?:[^\x60]++|\x60\x60)*\x60
+              | 0x[0-9a-f_]+ | 0b[01_]+ | 0o[0-7_]+
+              | (?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:e[+-]?[\d_]+)? )
+  | (?<syntax> [a-z_][a-z_0-9]* | \$\d+ | \s+ | /(?!\*) | -(?!-) | [*+%=<>!.,?:;(){}\[\]|&^] )
+)~isx
+REGEX;
+        $query = '';
+        $offset = 0;
+        while ($offset < strlen($sql)) {
+            if (preg_match($pattern, $sql, $match, 0, $offset) !== 1) {
+                return;
+            }
+            $offset += strlen($match[0]);
+            if ($match['comment'] !== '') {
+                $query .= ' ';
+            } else {
+                $query .= $match['syntax'] ?? '?';
+            }
+        }
+        $query = trim(preg_replace('/\s+/', ' ', $query));
+        if ($query !== '') {
+            $event['customData']['sqlQuery'] = substr($query, 0, 4000);
+        }
     }
 
     /**
@@ -443,7 +487,7 @@ class server_errors {
             // Receipts rather than a moving MAX(id) cursor: a long transaction may
             // commit an older ID after a newer request has already been delivered.
             $logs = $DB->get_records_sql(
-                'SELECT q.id, q.backtrace, q.timelogged
+                'SELECT q.id, q.sqltext, q.backtrace, q.timelogged
                    FROM {log_queries} q
               LEFT JOIN {local_guardlms_sql_sent} s ON s.logid = q.id
                   WHERE q.id > ? AND q.error = 1 AND s.id IS NULL
@@ -471,6 +515,7 @@ class server_errors {
                 $event['timestamp'] = gmdate('c', (int) $log->timelogged);
                 // Core log_queries has no request URL or handled flag; do not invent them.
                 unset($event['customData']);
+                self::add_sql_query($event, (string) $log->sqltext);
                 $event['pageUrl'] = $this->siteurl;
                 $event['context'] = 'Moodle SQL error log';
                 $events[] = $event;

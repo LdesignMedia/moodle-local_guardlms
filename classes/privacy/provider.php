@@ -44,8 +44,8 @@ use core_privacy\local\request\userlist;
  * viewport and session identifiers and error stack traces to GuardLMS. Under
  * GDPR those are online identifiers plus behavioural data, so the transfer has
  * to be declared even though this browser data is not retained locally.
- * Server reporting also enables core log_queries (SQL text/parameters stay in
- * Moodle); only redacted errors and argument-free stack traces are sent.
+ * Server reporting enables core log_queries and sends redacted errors, argument-free
+ * traces and SQL statements with masked literals. Bound values and request fields stay local.
  *
  * What is deliberately NOT sent bounds that declaration: setUser() is never
  * called, so no name, email or user id leaves the site; interaction

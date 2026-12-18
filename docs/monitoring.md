@@ -90,9 +90,18 @@ An uncaught SQL exception with a matching committed native log is sent only via
 that log. Transactional exceptions are sent directly before core rolls back.
 
 Reports appear under **PHP** and **SQL** in the existing realtime error overview.
-Server reports omit trace arguments, SQL statements, bound parameters, query
-strings and GET/POST fields. Reports can include a script path, HTTP method,
-redacted PHP message and stack trace. Database failures use a generic message.
+With server error reporting enabled, GuardLMS can receive the failing SQL
+statement in `customData.sqlQuery` from the native log or a database exception.
+For example, `SELECT id FROM mdl_user WHERE id = 42` becomes
+`SELECT id FROM mdl_user WHERE id = ?`. Table names, column names and named
+placeholders can remain visible. Avoid embedding personal data in identifiers.
+The plugin masks quoted and numeric values, removes comments and limits the
+result to 4,000 characters. It omits the statement when it cannot process the
+syntax, including backslashes and dollar-quoted strings, or the input exceeds 64 KiB.
+
+Server reports omit trace arguments, bound parameters, URL query strings and
+GET/POST fields. They can include a script path, HTTP method, redacted PHP
+message and stack trace. Database failures use a generic message.
 Avoid putting personal information into application error messages.
 
 Moodle's native `log_queries` table **does** store SQL text and parameters locally;
