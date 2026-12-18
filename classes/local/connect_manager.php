@@ -110,6 +110,12 @@ class connect_manager {
         $client = $this->client ?? new api_client(config::baseurl());
         $data = $client->exchange($code, config::siteurl(), $state);
 
+        // A different destination must not inherit credentials, consent or undelivered reports.
+        $previousid = (int) get_config('local_guardlms', 'websiteid');
+        if (!$previousid || $previousid !== (int) ($data['website_id'] ?? 0)) {
+            self::reset_reporting();
+        }
+
         set_config('apikey', $data['token'], 'local_guardlms');
         set_config('enabled', 1, 'local_guardlms');
         if (!empty($data['pushpath'])) {
@@ -175,7 +181,7 @@ class connect_manager {
             debugging('GuardLMS SDK key revoke failed during disconnect: ' . $e->getMessage(), DEBUG_DEVELOPER);
         }
 
-        sdk_config::clear();
+        self::reset_reporting();
 
         unset_config('apikey', 'local_guardlms');
         unset_config('verificationtoken', 'local_guardlms');
@@ -188,6 +194,20 @@ class connect_manager {
         // goes with it.
         unset_config('authrejectedat', 'local_guardlms');
         self::clear_site_url_mismatch();
+    }
+
+    /**
+     * Reset destination-specific data before the next connection can report.
+     */
+    private static function reset_reporting(): void {
+        sdk_config::clear();
+        foreach (
+            ['servererrorsenabled', 'serversqlparams', 'websiteid', 'verificationtoken',
+                'keyexpiresat', 'lastpush', 'lastpushstatus'] as $name
+        ) {
+            unset_config($name, 'local_guardlms');
+        }
+        server_errors::settings_updated();
     }
 
     /**

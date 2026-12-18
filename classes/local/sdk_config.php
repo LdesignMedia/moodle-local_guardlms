@@ -359,7 +359,7 @@ class sdk_config {
             return false;
         }
 
-        if (self::has_payload() || self::backend_unsupported()) {
+        if (self::refreshed_at() > time() - DAYSECS || self::backend_unsupported()) {
             return false;
         }
 
@@ -477,7 +477,18 @@ class sdk_config {
             && self::backend_enabled()
             && self::subscription_active()
             && self::key() !== ''
-            && self::script_url() !== '';
+            && head_injector::script_src() !== ''
+            && self::valid_errors_endpoint();
+    }
+
+    /**
+     * Check that the SDK has an HTTPS destination before advertising collection.
+     *
+     * @return bool Whether the error endpoint is usable
+     */
+    private static function valid_errors_endpoint(): bool {
+        $endpoint = self::errors_endpoint();
+        return stripos($endpoint, 'https://') === 0 && clean_param($endpoint, PARAM_URL) === $endpoint;
     }
 
     /**
@@ -595,6 +606,12 @@ class sdk_config {
                 ? 'sdk:statusnokey'
                 : 'sdk:statusnotconnected';
 
+            return $status;
+        }
+
+        if (head_injector::script_src() === '' || !self::valid_errors_endpoint()) {
+            $status['row'] = 8;
+            $status['headline'] = head_injector::script_src() === '' ? 'sdk:statusscript' : 'sdk:statusendpoint';
             return $status;
         }
 

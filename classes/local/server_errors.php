@@ -699,6 +699,20 @@ REGEX;
         ]);
         $response = curl_exec($curl);
         $status = (int) curl_getinfo($curl, CURLINFO_HTTP_CODE);
-        return $response !== false && $status >= 200 && $status < 300;
+        return $response !== false && $status >= 200 && $status < 300
+            && self::batch_accepted($response, count($events));
+    }
+
+    /**
+     * Only acknowledge an entire batch after the collector confirms queueing it.
+     *
+     * @param string $response Collector response
+     * @param int $count Number of submitted events
+     * @return bool Whether the full batch was queued
+     */
+    protected static function batch_accepted(string $response, int $count): bool {
+        $receipt = json_decode($response, true);
+        return $count > 0 && ($receipt['status'] ?? null) === 'success'
+            && ($receipt['received'] ?? null) === $count && ($receipt['queued'] ?? null) === $count;
     }
 }

@@ -441,7 +441,7 @@ final class sdk_tags_test extends \advanced_testcase {
         $this->set_up_injectable();
 
         $hostile = '</script><script>window.pwned=1;//';
-        set_config('sdkerrorsendpoint', 'https://dashboard.guardlms.com/collect?x=' . $hostile, 'local_guardlms');
+        set_config('sdkignorederrors', json_encode([$hostile]), 'local_guardlms');
 
         $tags = head_injector::sdk_tags_for($this->env());
 

@@ -519,4 +519,26 @@ final class server_errors_test extends \advanced_testcase {
             $this->assertEmpty($reporter->batches);
         }
     }
+
+    /**
+     * A 2xx alone never acknowledges a SQL batch.
+     */
+    public function test_confirm_entire_batch(): void {
+        $reporter = new class extends server_errors {
+            /**
+             * Check the collector reply for a two-event batch.
+             *
+             * @param string $body Response body
+             * @return bool Whether both events were queued
+             */
+            public function confirmed(string $body): bool {
+                return self::batch_accepted($body, 2);
+            }
+        };
+        $this->assertFalse($reporter->confirmed('<html>unavailable</html>'));
+        $this->assertFalse($reporter->confirmed('{"status":"success","received":2,"queued":1}'));
+        $this->assertFalse($reporter->confirmed('{"status":"success","received":1,"queued":2}'));
+        $this->assertFalse($reporter->confirmed('{"status":"failed","received":2,"queued":2}'));
+        $this->assertTrue($reporter->confirmed('{"status":"success","received":2,"queued":2}'));
+    }
 }

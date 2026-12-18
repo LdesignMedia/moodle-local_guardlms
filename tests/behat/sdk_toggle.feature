@@ -73,13 +73,14 @@ Feature: Real-time monitoring settings tell an admin what is going on
 
   Scenario: UX3 A plan without analytics disables the analytics box and says why
     Given the following config values are set as admin:
+      | sdkerrorsendpoint     | https://api.guardlms.com/api/sdk/errors/collect             | local_guardlms |
       | sdkkey                | glms_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa | local_guardlms |
       | sdkurl                | https://dashboard.guardlms.com/sdk/guardlms.min.js?v=abc123def456   | local_guardlms |
       | sdkbackendenabled     | 1                                                            | local_guardlms |
       | sdksubscriptionactive | 1                                                            | local_guardlms |
       | sdkanalyticsallowed   | 0                                                            | local_guardlms |
     When I navigate to "Plugins > Local plugins > GuardLMS" in site administration
-    Then I should see "Analytics is not included in your GuardLMS plan - error monitoring is still active."
+    Then I should see "Analytics is not included in your GuardLMS plan."
     # An advisory: the headline chosen by the chain still renders.
     And I should see "This site is ready for real-time monitoring. Tick the box below and save to switch it on."
     And the "id_s_local_guardlms_sdkanalytics" "field" should be disabled
@@ -108,6 +109,7 @@ Feature: Real-time monitoring settings tell an admin what is going on
   Scenario: UX6 A domain mismatch names both hosts as an advisory
     Given the following config values are set as admin:
       | sdkkey                 | glms_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa | local_guardlms |
+      | sdkerrorsendpoint      | https://api.guardlms.com/api/sdk/errors/collect              | local_guardlms |
       | sdkurl                 | https://dashboard.guardlms.com/sdk/guardlms.min.js?v=abc123def456   | local_guardlms |
       | sdkbackendenabled      | 1                                                            | local_guardlms |
       | sdksubscriptionactive  | 1                                                            | local_guardlms |
@@ -155,3 +157,17 @@ Feature: Real-time monitoring settings tell an admin what is going on
     And I press "Save changes"
     And I navigate to "Plugins > Local plugins > GuardLMS" in site administration
     Then the field "Include SQL parameter values for debugging" matches value "1"
+
+  Scenario: Invalid monitoring configuration never advertises a working script
+    Given the following config values are set as admin:
+      | sdkkey                | glms_synthetic                              | local_guardlms |
+      | sdkurl                | https://custom.example/sdk.js               | local_guardlms |
+      | sdkerrorsendpoint     | https://api.guardlms.com/api/sdk/errors/collect | local_guardlms |
+      | sdkbackendenabled     | 1                                           | local_guardlms |
+      | sdksubscriptionactive | 1                                           | local_guardlms |
+      | sdkenabled            | 1                                           | local_guardlms |
+    When I navigate to "Plugins > Local plugins > GuardLMS" in site administration
+    Then I should see "The monitoring script URL is missing or blocked"
+    And I should not see "Real-time monitoring is active"
+    And I should not see "Send a test error"
+    And I should see "Refresh now"

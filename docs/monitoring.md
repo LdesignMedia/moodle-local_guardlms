@@ -24,11 +24,11 @@ only `dashboard-staging.guardlms.com` and `api-staging.guardlms.com`.
    trace, and a short trail of preceding page loads, network requests and
    console messages.
 
-The SDK settings are refreshed from GuardLMS when the site connects, when the
-plugin is upgraded, when the settings page is saved (through an ad hoc task on
-cron) and when the settings page is opened after a while, so changes made in
-the dashboard (sample rate, ignored errors, allowed domains, switching
-monitoring off) reach the site without touching Moodle. The settings page also
+A daily scheduled task refreshes SDK settings independently of inventory pushes.
+Opening the plugin settings after a day can also refresh stale configuration.
+The plugin keeps the previous configuration if a refresh fails. An invalid SDK
+script or missing HTTPS collection endpoint prevents browser monitoring and
+disables the test button. The settings page also
 has a **Refresh now** button and a **Send a test error** button to confirm the
 pipeline end to end.
 
@@ -105,6 +105,13 @@ Server reports omit trace arguments, URL query strings and
 GET/POST fields. They can include a script path, HTTP method, redacted PHP
 message and stack trace. Database failures use a generic message.
 Avoid putting personal information into application error messages.
+
+Disconnecting or connecting to a different GuardLMS website resets the reporting
+choices and excludes queued SQL errors from the previous connection. Administrators
+must opt in again on the new website. Configuration enforced in config.php still applies.
+A batch is acknowledged only when the collector confirms every event was queued.
+Incomplete acknowledgements retry the batch, so duplicate occurrences are possible
+if the collector accepted some events before returning an incomplete response.
 
 ### Optional SQL parameter values
 
