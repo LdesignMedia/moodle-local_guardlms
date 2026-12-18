@@ -289,6 +289,46 @@ final class server_errors_test extends \advanced_testcase {
     }
 
     /**
+     * Web reports restore useful request details without copying raw credentials into either representation.
+     */
+    public function test_filtered_request_context(): void {
+        $reporter = new class extends server_errors {
+            /**
+             * Simulate a web request in the CLI suite.
+             *
+             * @param array $get Query parameters
+             * @param array $post Form values
+             * @return array Web report
+             */
+            public function web(array $get, array $post): array {
+                return $this->with_request(['pageUrl' => 'https://example.org/mod/quiz/attempt.php'], 'POST', $get, $post);
+            }
+        };
+        $event = $reporter->web(
+            ['attempt' => '123', 'cmid' => '456', 'sesskey' => 'hidden1', 'token' => 'hidden2'],
+            ['action' => 'save', 'form' => ['password' => 'hidden3', 'id' => '42'], 'body' => '{"token":"hidden4"}']
+        );
+        $this->assertStringContainsString('?attempt=123&cmid=456', $event['pageUrl']);
+        $this->assertStringNotContainsString('hidden', json_encode($event));
+        $this->assertStringNotContainsString('save', $event['pageUrl']);
+        $data = $event['customData'];
+        $this->assertSame('POST', $data['requestMethod']);
+        $this->assertSame('123', json_decode($data['requestQuery'], true)['attempt']);
+        $post = json_decode($data['requestPost'], true);
+        $this->assertSame('save', $post['action']);
+        $this->assertSame('42', $post['form']['id']);
+        $this->assertSame('[redacted]', $post['form']['password']);
+        $empty = $reporter->web([], []);
+        $this->assertNull($empty['customData']['requestPost']);
+        $this->assertNull($empty['customData']['requestQuery']);
+        $large = $reporter->web(array_fill(0, 60, str_repeat('a', 250)), array_fill(0, 60, 'x'));
+        $this->assertLessThanOrEqual(1000, strlen($large['pageUrl']));
+        $this->assertLessThanOrEqual(2000, strlen($large['customData']['requestQuery']));
+        $this->assertSame(200, strlen(json_decode($large['customData']['requestQuery'], true)[0]));
+        $this->assertCount(50, json_decode($large['customData']['requestPost'], true));
+    }
+
+    /**
      * Script URLs preserve useful paths without form values or query arguments.
      */
     public function test_reported_script_path(): void {
@@ -335,7 +375,7 @@ final class server_errors_test extends \advanced_testcase {
     }
 
     /**
-     * Events omit sensitive trace arguments, absolute roots and query strings.
+     * CLI events omit sensitive trace arguments, absolute roots and query strings.
      */
     public function test_exception_redaction_and_classification(): void {
         global $CFG;
