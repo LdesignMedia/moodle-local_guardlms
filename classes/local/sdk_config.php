@@ -49,7 +49,7 @@ class sdk_config {
      * emitted appVersion is load-bearing for the backend's platform alert
      * (it matches ^(wordpress|moodle)-) and must not drift silently.
      */
-    public const PLUGIN_RELEASE = '1.13.2';
+    public const PLUGIN_RELEASE = '1.13.3';
 
     /** @var int Seconds between two synchronous bootstrap attempts from the settings page. */
     public const BOOTSTRAP_THROTTLE = 300;
@@ -482,13 +482,15 @@ class sdk_config {
     }
 
     /**
-     * Check that the SDK has an HTTPS destination before advertising collection.
+     * Check the HTTPS destination shared by browser and server error reporting.
      *
      * @return bool Whether the error endpoint is usable
      */
-    private static function valid_errors_endpoint(): bool {
+    public static function valid_errors_endpoint(): bool {
         $endpoint = self::errors_endpoint();
-        return stripos($endpoint, 'https://') === 0 && clean_param($endpoint, PARAM_URL) === $endpoint;
+        return stripos($endpoint, 'https://') === 0
+            && (string) parse_url($endpoint, PHP_URL_HOST) !== ''
+            && clean_param($endpoint, PARAM_URL) === $endpoint;
     }
 
     /**

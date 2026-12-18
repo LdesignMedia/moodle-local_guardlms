@@ -65,9 +65,11 @@ See [monitoring setup and data sharing](docs/monitoring.md) for details.
 The inventory reports software, environment and selected configuration metadata.
 Account records, passwords, reCAPTCHA keys and configured IP lists stay in Moodle.
 
-Optional browser monitoring sends page URLs and diagnostic context. PHP/SQL error
-reporting can include failing SQL statements with masked literals. A separate
-opt-in can send bound values, including personal data, to GuardLMS. Review the
+Optional browser monitoring sends page URLs and diagnostic context. Optional server
+error reporting requires HTTPS. Web errors can include filtered GET and POST
+fields, which may still contain personal data or secrets. SQL reports can
+include failing statements with masked literals. Sending bound SQL values
+requires a separate opt-in. These values can include personal data. Review the
 [monitoring privacy details](docs/monitoring.md) before enabling these features,
 and the [inventory reference](docs/inventory.md) for the configuration payload.
 

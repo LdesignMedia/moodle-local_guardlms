@@ -87,7 +87,7 @@ class server_errors {
             && sdk_config::backend_enabled()
             && sdk_config::subscription_active()
             && sdk_config::key() !== ''
-            && sdk_config::errors_endpoint() !== '';
+            && sdk_config::valid_errors_endpoint();
     }
 
     /**
@@ -756,7 +756,7 @@ REGEX;
             CURLOPT_FOLLOWLOCATION => false,
             CURLOPT_CONNECTTIMEOUT_MS => 500,
             CURLOPT_TIMEOUT_MS => 1500,
-            CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+            CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
         ]);
         $response = curl_exec($curl);
         $status = (int) curl_getinfo($curl, CURLINFO_HTTP_CODE);
