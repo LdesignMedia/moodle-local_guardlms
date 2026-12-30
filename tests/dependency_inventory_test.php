@@ -21,6 +21,7 @@ use local_guardlms\local\dependency_parser;
 
 defined('MOODLE_INTERNAL') || die();
 
+require_once(__DIR__ . '/../classes/local/composer_installation.php');
 require_once(__DIR__ . '/../classes/local/dependency_parser.php');
 require_once(__DIR__ . '/../classes/local/dependency_inventory.php');
 
@@ -31,6 +32,7 @@ require_once(__DIR__ . '/../classes/local/dependency_inventory.php');
  * @copyright 2026 Luuk Verhoeven, ldesignmedia.nl <info@ldesignmedia.nl>
  * @license http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  * @covers \local_guardlms\local\dependency_inventory
+ * @covers \local_guardlms\local\composer_installation
  * @covers \local_guardlms\local\dependency_parser
  */
 final class dependency_inventory_test extends \PHPUnit\Framework\TestCase {
@@ -135,6 +137,121 @@ final class dependency_inventory_test extends \PHPUnit\Framework\TestCase {
         $this->assertTrue($packages[0]['version_mismatch']);
         $this->assertSame('auth_saml2', $packages[0]['component']);
         $this->assertSame('auth_oidc', $packages[1]['component']);
+    }
+
+    /**
+     * Composer may ship just its generated PHP metadata alongside the package.
+     * @return void
+     */
+    public function test_php_only_inventory_is_data_and_never_executed(): void {
+        $path = 'mod/jitsi/api/vendor/composer/installed.php';
+        $metadata = <<<'PHP'
+<?php return array(
+    'versions' => array(
+        'firebase/php-jwt' => array(
+            'pretty_version' => 'v6.11.1',
+            'install_path' => __DIR__ . '/../firebase/php-jwt',
+            'dev_requirement' => false,
+        ),
+    ),
+);
+PHP;
+        $result = (new dependency_parser())->parse([$path => $metadata]);
+        $this->assertSame('complete', $result['status']);
+        $this->assertCount(1, $result['packages']);
+        $this->assertSame('mod/jitsi/api/vendor/firebase/php-jwt', $result['packages'][0]['path']);
+        $this->assertSame('6.11.1', $result['packages'][0]['version']);
+        $this->assertSame('installed_metadata', $result['packages'][0]['evidence_type']);
+        $result = (new dependency_parser())->parse([$path => '<?php echo "unexpected"; return array();']);
+        $this->assertSame('partial', $result['status']);
+        $this->assertSame([], $result['packages']);
+    }
+
+    /**
+     * A lockfile inside a library can name another copy that is absent from the plugin.
+     * @return void
+     */
+    public function test_only_present_nested_composer_packages_count_as_evidence(): void {
+        $root = sys_get_temp_dir() . '/guardlms-dependencies-' . bin2hex(random_bytes(8));
+        mkdir($root);
+        $this->temporary[] = $root;
+        $dir = $root;
+        foreach (['public', 'lib'] as $part) {
+            $dir .= '/' . $part;
+            mkdir($dir);
+            $this->temporary[] = $dir;
+        }
+        $this->temporary[] = $dir . '/thirdpartylibs.xml';
+        file_put_contents($dir . '/thirdpartylibs.xml', $this->xml());
+        $path = $root . '/public';
+        foreach (['auth', 'saml2', 'vendor', 'demo', 'outer'] as $part) {
+            $path .= '/' . $part;
+            mkdir($path);
+            $this->temporary[] = $path;
+        }
+        $this->temporary[] = $path . '/composer.lock';
+        file_put_contents($path . '/composer.lock', json_encode(['packages' => [
+            ['name' => 'demo/library', 'version' => '1.2.3'],
+        ]]));
+        $inventory = dependency_inventory::collect_from_root($root);
+        $this->assertSame('complete', $inventory['status']);
+        $this->assertNotContains('demo/library', array_column($inventory['packages'], 'name'));
+        // A partial scan cannot establish absence, so keep its unconfirmed evidence.
+        file_put_contents($path . '/package-lock.json', '{');
+        try {
+            $partial = dependency_inventory::collect_from_root($root);
+            $this->assertSame('partial', $partial['status']);
+            $this->assertContains('demo/library', array_column($partial['packages'], 'name'));
+        } finally {
+            unlink($path . '/package-lock.json');
+        }
+
+        foreach (['vendor', 'demo', 'library'] as $part) {
+            $path .= '/' . $part;
+            mkdir($path);
+            $this->temporary[] = $path;
+        }
+        $this->assertContains('demo/library', array_column(dependency_inventory::collect_from_root($root)['packages'], 'name'));
+    }
+
+    /**
+     * Directory validation can make the scan partial after visiting a nested lockfile.
+     *
+     * @return void
+     */
+    public function test_late_missing_install_keeps_nested_locks_in_both_traversal_orders(): void {
+        $root = sys_get_temp_dir() . '/guardlms-dependencies-' . bin2hex(random_bytes(8));
+        foreach (['', '/lib', '/vendor', '/vendor/demo'] as $suffix) {
+            mkdir($root . $suffix);
+            $this->temporary[] = $root . $suffix;
+        }
+        $this->temporary[] = $root . '/lib/thirdpartylibs.xml';
+        file_put_contents($root . '/lib/thirdpartylibs.xml', $this->xml());
+        $dirs = [$root . '/vendor/demo/one', $root . '/vendor/demo/two'];
+        foreach ($dirs as $dir) {
+            foreach (['', '/vendor', '/vendor/composer'] as $suffix) {
+                mkdir($dir . $suffix);
+                $this->temporary[] = $dir . $suffix;
+            }
+            $this->temporary[] = $dir . '/composer.lock';
+            $this->temporary[] = $dir . '/vendor/composer/installed.json';
+        }
+
+        // Swap the contents, keeping directory enumeration independent of the filesystem's sort order.
+        foreach ($dirs as $lockdir) {
+            foreach ($dirs as $dir) {
+                $locked = [['name' => 'demo/nested', 'version' => '1.2.3']];
+                $installed = [['name' => 'demo/missing', 'version' => '4.5.6', 'install-path' => '../demo/missing']];
+                file_put_contents($dir . '/composer.lock', json_encode(['packages' => $dir === $lockdir ? $locked : []]));
+                file_put_contents($dir . '/vendor/composer/installed.json', json_encode([
+                    'packages' => $dir === $lockdir ? [] : $installed,
+                ]));
+            }
+            $inventory = dependency_inventory::collect_from_root($root);
+            $this->assertSame('partial', $inventory['status']);
+            $this->assertContains('demo/nested', array_column($inventory['packages'], 'name'));
+            $this->assertContains('demo/missing', array_column($inventory['packages'], 'name'));
+        }
     }
 
     /**

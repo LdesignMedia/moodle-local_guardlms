@@ -97,7 +97,9 @@ class dependency_inventory {
                 }
                 if ($file->isLink()) {
                     if (
-                        $file->isDir() || in_array(
+                        $file->isDir() ||
+                        ($file->getFilename() === 'installed.php' && basename($file->getPath()) === 'composer') ||
+                        in_array(
                             strtolower($file->getFilename()),
                             ['thirdpartylibs.xml', 'installed.json', 'composer.lock', 'package-lock.json', 'package.json'],
                             true
@@ -128,8 +130,11 @@ class dependency_inventory {
                     continue;
                 }
                 $name = $file->getFilename();
+                // Prefer JSON when present. Some distributed plugins only keep installed.php.
+                $composerphp = $name === 'installed.php' && basename(dirname($relative)) === 'composer'
+                    && !is_file($file->getPath() . '/installed.json');
                 if (
-                    !in_array(
+                    !$composerphp && !in_array(
                         $name,
                         ['thirdpartylibs.xml', 'composer.lock', 'package-lock.json', 'installed.json', 'version.php'],
                         true
@@ -170,13 +175,22 @@ class dependency_inventory {
             $inventory['status'] = 'partial';
             $inventory['packages'] = array_slice($inventory['packages'], 0, self::MAX_FILES);
         }
-        foreach ($inventory['packages'] as &$package) {
-            if ($package['evidence_type'] !== 'installed_metadata') {
+        $absentnested = [];
+        foreach ($inventory['packages'] as $index => &$package) {
+            // A lockfile in a bundled library often names a private vendor tree
+            // that does not exist in this installation. Keep ambiguous scans.
+            $nestedlock = $package['evidence_type'] === 'lockfile' && $package['ecosystem'] === 'composer'
+                && preg_match('#(^|/)vendor/.+/vendor/#', $package['path']);
+            if ($package['evidence_type'] !== 'installed_metadata' && !$nestedlock) {
                 continue;
             }
             $installed = realpath($root . '/' . $package['path']);
             if (!$installed && is_dir($root . '/public')) {
                 $installed = realpath($root . '/public/' . $package['path']);
+            }
+            if ($nestedlock && !$installed) {
+                $absentnested[$index] = true;
+                continue;
             }
             if (!$installed || !is_dir($installed) || strpos($installed, $root . DIRECTORY_SEPARATOR) !== 0) {
                 $package['evidence_type'] = 'lockfile';
@@ -184,6 +198,10 @@ class dependency_inventory {
             }
         }
         unset($package);
+        // A later directory check can still make the inventory partial.
+        if ($absentnested && $inventory['status'] === 'complete') {
+            $inventory['packages'] = array_values(array_diff_key($inventory['packages'], $absentnested));
+        }
         $inventory['observed_at'] = gmdate('c');
         return $inventory;
     }

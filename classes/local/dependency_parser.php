@@ -191,14 +191,17 @@ class dependency_parser
      * @return array Package observations.
      */
     private function json(string $file, string $contents): array {
-        $data = json_decode($contents, true, 64, JSON_THROW_ON_ERROR);
+        $phpmetadata = self::ends_with($file, '/composer/installed.php');
+        $data = $phpmetadata
+            ? (new composer_installation())->read($contents)
+            : json_decode($contents, true, 64, JSON_THROW_ON_ERROR);
         if (! is_array($data)) {
             throw new \InvalidArgumentException('Metadata must be a JSON object or package list');
         }
         $directory = dirname($file) === '.' ? '' : dirname($file) . '/';
         $rows = [];
-        if (self::ends_with($file, 'composer.lock') || self::ends_with($file, 'vendor/composer/installed.json')) {
-            $installed = self::ends_with($file, 'installed.json');
+        $installed = $phpmetadata || self::ends_with($file, '/composer/installed.json');
+        if (self::ends_with($file, 'composer.lock') || $installed) {
             if (
                 (! $installed && ! isset($data['packages']))
                 || (isset($data['packages']) && ! is_array($data['packages']))

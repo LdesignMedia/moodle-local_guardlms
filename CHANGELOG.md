@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.13.3 — Unreleased
+
+- Read Composer 2 installation metadata when a plugin ships only `installed.php`. Ignore missing nested vendor directories on complete scans and keep uncertain observations on partial scans.
+
 ## 1.13.0 — Unreleased
 
 - Report aggregate Moodle LTI proxy registrations awaiting review and configured tool types with explicit name or email sharing settings.
