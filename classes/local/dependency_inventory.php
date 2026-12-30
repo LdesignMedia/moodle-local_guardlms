@@ -175,6 +175,7 @@ class dependency_inventory {
             $inventory['status'] = 'partial';
             $inventory['packages'] = array_slice($inventory['packages'], 0, self::MAX_FILES);
         }
+        $absentnested = [];
         foreach ($inventory['packages'] as $index => &$package) {
             // A lockfile in a bundled library often names a private vendor tree
             // that does not exist in this installation. Keep ambiguous scans.
@@ -187,8 +188,8 @@ class dependency_inventory {
             if (!$installed && is_dir($root . '/public')) {
                 $installed = realpath($root . '/public/' . $package['path']);
             }
-            if ($nestedlock && !$installed && $inventory['status'] === 'complete') {
-                unset($inventory['packages'][$index]);
+            if ($nestedlock && !$installed) {
+                $absentnested[$index] = true;
                 continue;
             }
             if (!$installed || !is_dir($installed) || strpos($installed, $root . DIRECTORY_SEPARATOR) !== 0) {
@@ -197,7 +198,10 @@ class dependency_inventory {
             }
         }
         unset($package);
-        $inventory['packages'] = array_values($inventory['packages']);
+        // A later directory check can still make the inventory partial.
+        if ($absentnested && $inventory['status'] === 'complete') {
+            $inventory['packages'] = array_values(array_diff_key($inventory['packages'], $absentnested));
+        }
         $inventory['observed_at'] = gmdate('c');
         return $inventory;
     }

@@ -215,6 +215,46 @@ PHP;
     }
 
     /**
+     * Directory validation can make the scan partial after visiting a nested lockfile.
+     *
+     * @return void
+     */
+    public function test_late_missing_install_keeps_nested_locks_in_both_traversal_orders(): void {
+        $root = sys_get_temp_dir() . '/guardlms-dependencies-' . bin2hex(random_bytes(8));
+        foreach (['', '/lib', '/vendor', '/vendor/demo'] as $suffix) {
+            mkdir($root . $suffix);
+            $this->temporary[] = $root . $suffix;
+        }
+        $this->temporary[] = $root . '/lib/thirdpartylibs.xml';
+        file_put_contents($root . '/lib/thirdpartylibs.xml', $this->xml());
+        $dirs = [$root . '/vendor/demo/one', $root . '/vendor/demo/two'];
+        foreach ($dirs as $dir) {
+            foreach (['', '/vendor', '/vendor/composer'] as $suffix) {
+                mkdir($dir . $suffix);
+                $this->temporary[] = $dir . $suffix;
+            }
+            $this->temporary[] = $dir . '/composer.lock';
+            $this->temporary[] = $dir . '/vendor/composer/installed.json';
+        }
+
+        // Swap the contents, keeping directory enumeration independent of the filesystem's sort order.
+        foreach ($dirs as $lockdir) {
+            foreach ($dirs as $dir) {
+                $locked = [['name' => 'demo/nested', 'version' => '1.2.3']];
+                $installed = [['name' => 'demo/missing', 'version' => '4.5.6', 'install-path' => '../demo/missing']];
+                file_put_contents($dir . '/composer.lock', json_encode(['packages' => $dir === $lockdir ? $locked : []]));
+                file_put_contents($dir . '/vendor/composer/installed.json', json_encode([
+                    'packages' => $dir === $lockdir ? [] : $installed,
+                ]));
+            }
+            $inventory = dependency_inventory::collect_from_root($root);
+            $this->assertSame('partial', $inventory['status']);
+            $this->assertContains('demo/nested', array_column($inventory['packages'], 'name'));
+            $this->assertContains('demo/missing', array_column($inventory['packages'], 'name'));
+        }
+    }
+
+    /**
      * Missing manifest is partial and source code is never executed.
      *
      * @return void
